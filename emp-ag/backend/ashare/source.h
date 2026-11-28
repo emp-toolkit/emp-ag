@@ -33,6 +33,14 @@ class AShareSource {
 	virtual void compute_deferred(BlockVec MAC[nP + 1], BlockVec KEY[nP + 1], int length) = 0;
 	virtual void fold_check2(block coin) = 0;
 	virtual void maybe_flush_cot_check() = 0;
+	// Whether COTs were drawn since the last maybe_flush_cot_check(), so that some may be
+	// unchecked. A draw served entirely from COTs an earlier check covered counts too;
+	// the check then sends nothing. A step that only relies on the check asserts this.
+	virtual bool cots_unchecked() const = 0;
+	// Whether a check2 view is pending or a deferred draw is not yet folded: what a
+	// comparison (settle_check2(), or an agreement through take_pending_check2()) would
+	// still have to cover. A step that only relies on the comparison asserts this.
+	virtual bool check2_pending() const = 0;
 	// Take check2's pending view to agree on it inside an agreement the caller runs anyway.
 	// The caller must then run that agreement: this clears the view, so settle_check2()
 	// no longer sees it, and nothing else checks it.

@@ -21,6 +21,7 @@
 //                        with shared choices only: choices of its own toward every peer
 //                        on [off, off + n), one bit per COT per peer
 //   maybe_flush_check()  the streams' deferred consistency checks, before a reveal
+//   cots_unchecked()     whether a draw since the last of those checks may be unchecked
 // and closes its streams when destroyed.
 //
 // SoftSpokenMint runs one SoftSpoken<EMP_AG_SOFTSPOKEN_K> extension per stream. It
@@ -206,6 +207,8 @@ class SoftSpokenMint {
 		if (cots_minted_since_check)
 			flush_cot_check();
 	}
+	// Whether anything was minted since the last flush (AShareSource::cots_unchecked).
+	bool cots_unchecked() const { return cots_minted_since_check; }
 
  private:
 	// Each party holds both COT directions against every peer: abit1 is always

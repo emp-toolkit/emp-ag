@@ -152,6 +152,7 @@ class SilentFerretMint {
 	static constexpr int64_t kPrefix = 0;   // no bootstrap prefix is drawn from the streams
 	int64_t bootstrap_cots() const { return kPrefix; }
 	void maybe_flush_check() {}   // every stream was checked when it was prepaid
+	bool cots_unchecked() const { return false; }
 	// One stream's draw on its own: not offered, since every draw applies the joint LPN
 	// step to all streams at once.
 	void draw_cots(int, bool, block *, int64_t) {

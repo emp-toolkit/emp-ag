@@ -29,8 +29,9 @@
 //      (AShareSource::take_pending_check2) and puts it into an agreement that aborts
 //      unless every party holds the same view. Taking the view clears it, so a view taken
 //      and never agreed on goes unchecked, and nothing aborts. Every value the check
-//      opened is checked against its MACs before run() returns. After run() the garbling
-//      settles any view still unagreed, and aborts if a draw was never folded.
+//      opened is checked against its MACs before run() returns. Beaver's finish() and,
+//      after run(), the garbling assert that no view is left uncompared and no draw
+//      unfolded (AShareSource::check2_pending).
 //   5. The returned coin is held by every party, drawn in this call after everything its
 //      checks depend on is fixed, and fresh per call. It may be predictable: a party
 //      may know or steer it (the cut-and-choose protocol's is Fiat-Shamir at nP == 2).
@@ -44,7 +45,8 @@
 //   7. Every COT behind a message it sends has passed its consistency check before that
 //      message leaves (AShareSource::maybe_flush_cot_check), and so has every COT behind
 //      the walk's masks before run() returns: the garbled rows the session sends next
-//      carry each garbler's keys on those masks.
+//      carry each garbler's keys on those masks. After run() the garbling asserts that no
+//      COT was drawn after the protocol's last check (AShareSource::cots_unchecked).
 // Every party runs the same protocol with the same parameters, and calls it at the same
 // points with the same n.
 //

@@ -244,7 +244,18 @@ if(EMP_AG_OT_BACKEND STREQUAL "SoftSpoken")
   add_np_variant(agmpc_cheat_bank_hit_share_np2 agmpc_bank_hit_cheat.cpp 2 DEFS CHEAT_NP=2
                  ARGS cnc=20480 share HOOKS tamper_draw=2
                  PASS_RE "bank filled.*SoftSpoken subspace VOLE check failed")
+  # The garbling only asserts what the AND-gate protocol checks. skip_bank_cot_check: a
+  # call served from the bank leaves out its COT check, so the garbling's assertion after
+  # the call must abort. (SilentFerret's streams are checked when prepaid: nothing to skip.)
+  add_np_variant(agmpc_bank_skip_cot_check_np2 agmpc_bank_hit_cheat.cpp 2 DEFS CHEAT_NP=2
+                 ARGS cnc=20480 HOOKS skip_bank_cot_check
+                 PASS_RE "bank filled.*drew COTs after its last COT check")
 endif()
+# skip_bank_settle: a call served from the bank leaves out its comparison of views at
+# nP > 2, so Beaver's assertion must abort.
+add_np_variant(agmpc_bank_skip_settle_np3 agmpc_share_consistency.cpp 3 DEFS CONSISTENCY_NP=3
+               ARGS bank cnc=1024 HOOKS skip_bank_settle
+               PASS_RE "Beaver: x left before the parties compared their share-consistency views")
 
 # Circuit mode (Computation, ../agmpc_computation.cpp). flip_output_share: the last party
 # flips its share of the first output position, keeping its MACs; the recipient's MAC check

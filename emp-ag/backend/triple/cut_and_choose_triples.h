@@ -649,7 +649,15 @@ public:
     // test guesses of that garbler's Delta offline, then answer its check so that it
     // passes. After a refill this is a no-op; otherwise the check is an exchange of its
     // own, so x leaves one flight later than it would without it.
-    abit_.maybe_flush_cot_check();
+    bool skip_cot_check = false, skip_settle = false;
+    if constexpr (kTestHooks) {
+      // TEST-ONLY (hooks skip_bank_cot_check, skip_bank_settle): the call leaves out its
+      // COT check or its comparison of views, as a protocol that forgot one would. The
+      // garbling's assertion, or Beaver's, must abort.
+      skip_cot_check = hooks().skip_bank_cot_check;
+      skip_settle = hooks().skip_bank_settle;
+    }
+    if (!skip_cot_check) abit_.maybe_flush_cot_check();
     const int any_peer = (party_ == 1) ? 2 : 1;
     block coin;
     if constexpr (nP == 2)
@@ -660,7 +668,7 @@ public:
     // Every party compares its view of the consistency check of the shares behind x and y
     // with every peer before x and y leave (nP > 2; a refill compared its own and every
     // earlier one, so then nothing is pending and nothing is sent).
-    abit_.settle_check2();
+    if (!skip_settle) abit_.settle_check2();
     const TripleRow<nP> t = strided_row<nP>(mac_, key_, 0, L, party_);
     const auto runs = beaver_.begin(check_, 0, L);
     beaver_.open(check_, runs, t, L);

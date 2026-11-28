@@ -167,9 +167,8 @@ public:
   // once the check is sealed (with tags that ride the bits, only their expected() halves).
   // Callers compare the parties' views of the aShare consistency check of the shares
   // behind x and y before open() sends them (triple/leaky_and_prep.h,
-  // triple/cut_and_choose_triples.h, triple/share_eval.h). A view still pending here
-  // joins the symmetric check's zero test; with the pairwise check it is settled on its
-  // own.
+  // triple/cut_and_choose_triples.h, triple/share_eval.h); finish() asserts that they
+  // did.
   template <class CheckEarlier>
   void finish(OpenCheck &check, AShareSource<nP> &abit, const Runs &runs,
               const TripleRow<nP> &t, int L, CheckEarlier &&check_earlier,
@@ -181,10 +180,8 @@ public:
     // MACs (keys). Every open of this call is in now: the check's coin is drawn (the
     // symmetric check's; the pairwise one has none).
     check.seal();
-    if constexpr (OpenCheck::kAgreesViews) {
-      const auto pending = abit.take_pending_check2();
-      if (pending.any) check.agree(pending.view);
-    }
+    expecting(!abit.check2_pending(),
+              "Beaver: x left before the parties compared their share-consistency views");
     check_earlier(runs.earlier);
 
     out.resize(L);
@@ -245,7 +242,6 @@ public:
       check.check_result(peer_tag_);
     else
       check.check_result();
-    if constexpr (!OpenCheck::kAgreesViews) abit.settle_check2();
   }
 
 private:

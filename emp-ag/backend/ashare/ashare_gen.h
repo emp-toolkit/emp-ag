@@ -233,6 +233,8 @@ class AShareGen final : public AShareSource<nP> {
 		          "AShareGen: a computation job is outstanding: check through AGMPCSession::check_cots(job)");
 		mint_->maybe_flush_check();
 	}
+	bool cots_unchecked() const override { return mint_->cots_unchecked(); }
+	bool check2_pending() const override { return pending_views_ || !deferred_.empty(); }
 
 	// The COTs one draw of n shares takes from each stream: n, check2's hiding shares at
 	// nP > 2, and check1's tail on the session's first draw at nP > 2.

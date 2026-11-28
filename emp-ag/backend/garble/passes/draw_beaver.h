@@ -183,9 +183,14 @@ void AGMPCProtocol<nP, Cfg>::draw_and_seed(ComputeCtx &ctx, Source &source) {
     coin = and_prep->run(num_ands, ctx.sigma);
     expecting(ctx.sigma.size() == (size_t)num_ands,
               "AGMPC: the AND-gate protocol returned the wrong number of products");
-    // A no-op when the protocol agreed on the views of its consistency checks; one round
-    // when it only folded them; an abort when it left a draw unfolded.
-    abit->settle_check2();
+    // The garbled rows that follow carry each garbler's keys on the walk's masks. The
+    // protocol runs the COT check of the draws behind them and compares the parties'
+    // consistency views (triple/and_prep.h, guarantees 4 and 7); the garbling relies on
+    // both and only asserts them.
+    expecting(!abit->cots_unchecked(),
+              "AGMPC: the AND-gate protocol drew COTs after its last COT check");
+    expecting(!abit->check2_pending(),
+              "AGMPC: the AND-gate protocol left a share-consistency view uncompared");
   } else {
     ctx.sigma.clear();
   }

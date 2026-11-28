@@ -46,8 +46,8 @@
   X(flip_bucket_seed) X(flip_bw) X(flip_d) X(flip_delivered_lambda) X(flip_direct)     \
   X(flip_g) X(flip_input_lambda) X(flip_laand) X(flip_laand_high) X(flip_lambda)       \
   X(flip_output_share) X(flip_p1_row) X(flip_repeat) X(flip_tag) X(flip_xy)            \
-  X(skip_cgamma_check) X(split_choice) X(split_delta) X(split_repeat)                  \
-  X(tamper_prefix) X(two_world)
+  X(skip_bank_cot_check) X(skip_bank_settle) X(skip_cgamma_check) X(split_choice)      \
+  X(split_delta) X(split_repeat) X(tamper_prefix) X(two_world)
 
 EMP_AG_NAMESPACE_BEGIN
 
