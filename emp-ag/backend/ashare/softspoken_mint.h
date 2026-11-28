@@ -142,6 +142,7 @@ class SoftSpokenMint {
 				uint8_t *dout = nfix > 0 ? fix_out_[peer].data() + lo : nullptr;
 				const uint8_t *xme = nfix > 0 ? xme_all + lo : nullptr;
 				bool split = false;
+				[[maybe_unused]] bool tamper = false;
 #ifdef EMP_AG_TEST_HOOKS
 				// TEST-ONLY (hook split_choice): party 2 holds the complement of its bits
 				// toward party 3 -- it applies and sends the flipped correction -- so its
@@ -152,6 +153,13 @@ class SoftSpokenMint {
 				// (the input masks), so the triples stay consistent and only that draw's
 				// check2 views disagree.
 				if (hooks().split_first_draw) split = split && test_draws_ == 0;
+				// TEST-ONLY (hook tamper_draw=<k>): in the session's draw k, party 1
+				// complements the first COT correction it sends party 2 on lane 0, so every
+				// COT of that chunk is inconsistent and the two ends' transcripts differ
+				// (TamperNetIO). Only a correction this draw sends is touched: a draw served
+				// from a checked chunk's leftover sends none. The next COT check toward
+				// party 2 must abort, which shows where that check runs.
+				tamper = hooks().tamper_draw == test_draws_ && party == 1 && peer == 2 && t == 0;
 #endif
 				res.push_back(pool->enqueue([otS, chS, KEYp, n, din, nfix, dxor]() {
 					otS->next_n(KEYp, n);
@@ -161,8 +169,16 @@ class SoftSpokenMint {
 						fix_sender_half(KEYp, nfix, din, dxor);
 					}
 				}));
-				res.push_back(pool->enqueue([otR, chR, MACp, n, dout, xme, nfix, split]() {
+				res.push_back(pool->enqueue([otR, chR, MACp, n, dout, xme, nfix, split, tamper]() {
+#ifdef EMP_AG_TEST_HOOKS
+					if (tamper) static_cast<TamperNetIO *>(chR)->arm(/*whole=*/true);
+#else
+					(void)tamper;
+#endif
 					otR->next_n(MACp, n);
+#ifdef EMP_AG_TEST_HOOKS
+					if (tamper) static_cast<TamperNetIO *>(chR)->disarm();
+#endif
 					if (nfix > 0) {
 						fix_receiver_half(MACp, nfix, xme, dout, split);
 						chR->send_bool(dout, nfix);

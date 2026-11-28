@@ -22,13 +22,20 @@
 EMP_AG_PUBLIC_NAMESPACE_BEGIN
 
 #ifdef EMP_AG_TEST_HOOKS
-// TEST-ONLY (hooks builds only): a mesh channel that flips one bit of the first message
-// it sends after arm(). The tamper_prefix hook arms one to corrupt a COT correction on
-// the wire; unarmed, it sends what NetIO sends.
+// TEST-ONLY (hooks builds only): a mesh channel that flips one bit of the first transport
+// write after arm(), or with arm(true) every bit of it, unless disarm() comes first. The
+// tamper_prefix and tamper_draw hooks arm one to corrupt a COT correction on the wire;
+// unarmed, it sends what NetIO sends. It acts below the channel's transcript hash: the
+// sender hashes the bytes it meant to send and the receiver the bytes it got, so a check
+// whose challenge comes from that transcript fails for that reason as well.
 class TamperNetIO : public NetIO {
  public:
   using NetIO::NetIO;
-  void arm() { armed_ = true; }
+  void arm(bool whole = false) {
+    armed_ = true;
+    whole_ = whole;
+  }
+  void disarm() { armed_ = false; }
 
  protected:
   void send_data_internal(const void *data, int64_t len) override {
@@ -36,12 +43,16 @@ class TamperNetIO : public NetIO {
     armed_ = false;
     std::vector<unsigned char> flipped((const unsigned char *)data,
                                        (const unsigned char *)data + len);
-    flipped[0] ^= 1;
+    if (whole_)
+      for (unsigned char &c : flipped) c = (unsigned char)~c;
+    else
+      flipped[0] ^= 1;
     NetIO::send_data_internal(flipped.data(), len);
   }
 
  private:
   bool armed_ = false;
+  bool whole_ = false;
 };
 using MeshNetIO = TamperNetIO;
 #else

@@ -42,6 +42,10 @@
 //      what it checks is fixed. A hash of the transcript will not do: the last party to
 //      speak before it can try its own free choices offline and send the one whose coin
 //      it likes.
+//   7. Every COT behind a message it sends has passed its consistency check before that
+//      message leaves (AShareSource::maybe_flush_cot_check), and so has every COT behind
+//      the walk's masks before run() returns: the garbled rows the session sends next
+//      carry each garbler's keys on those masks.
 // Every party runs the same protocol with the same parameters, and calls it at the same
 // points with the same n.
 //

@@ -212,6 +212,23 @@ add_np_variant(agmpc_cheat_cnc_open_symmetric_np2 agmpc_output_cheat.cpp 2 DEFS 
 add_np_variant(agmpc_cheat_cnc_open_pairwise_np3 agmpc_output_cheat.cpp 3 DEFS CHEAT_NP=3 ARGS ${_cnc} open_check=pairwise HOOKS cnc_flip_open PASS_RE "cut-and-choose: MAC tag mismatch")
 add_np_variant(agmpc_cheat_cnc_product_pairwise_np3 agmpc_output_cheat.cpp 3 DEFS CHEAT_NP=3 ARGS ${_cnc} open_check=pairwise HOOKS cnc_flip_product PASS_RE "cut-and-choose")
 add_np_variant(agmpc_cheat_cnc_residual_pairwise_np3 agmpc_output_cheat.cpp 3 DEFS CHEAT_NP=3 ARGS ${_cnc} open_check=pairwise HOOKS cnc_flip_residual PASS_RE "cut-and-choose: MAC tag mismatch")
+# A call served from the bank draws no COTs of its own, so it runs the COT check behind the
+# walk's masks itself, before Beaver's x and the garbled rows (agmpc_bank_hit_cheat.cpp).
+# tamper_draw=4 names the draw of the bank-hit chain's output masks, the session's fifth after
+# the two inputs, the first AND gate's mask and the bank's candidates: party 1 complements its
+# first correction to party 2 there, and party 2 must abort in that check, after the first
+# reveal filled the bank. Only SoftSpokenMint sends corrections on the wire.
+if(EMP_AG_OT_BACKEND STREQUAL "SoftSpoken")
+  add_np_variant(agmpc_cheat_bank_hit_np2 agmpc_bank_hit_cheat.cpp 2 DEFS CHEAT_NP=2 ARGS cnc=20480
+                 HOOKS tamper_draw=4 PASS_RE "bank filled.*SoftSpoken subspace VOLE check failed")
+  add_np_variant(agmpc_cheat_bank_hit_np3 agmpc_bank_hit_cheat.cpp 3 DEFS CHEAT_NP=3 ARGS cnc=20480
+                 HOOKS tamper_draw=4 PASS_RE "bank filled.*SoftSpoken subspace VOLE check failed")
+  # Share mode: tamper_draw=2 is the second share_random draw, after the first draw and
+  # the bank's candidates.
+  add_np_variant(agmpc_cheat_bank_hit_share_np2 agmpc_bank_hit_cheat.cpp 2 DEFS CHEAT_NP=2
+                 ARGS cnc=20480 share HOOKS tamper_draw=2
+                 PASS_RE "bank filled.*SoftSpoken subspace VOLE check failed")
+endif()
 
 # Circuit mode (Computation, ../agmpc_computation.cpp). flip_output_share: the last party
 # flips its share of the first output position, keeping its MACs; the recipient's MAC check

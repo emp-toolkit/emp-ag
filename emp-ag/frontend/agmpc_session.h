@@ -1117,7 +1117,8 @@ public:
       if (bits[i] & 1) add_one_(r.b_[i]);
     return r;
   }
-  // `prog`, a dense circuit, on `in`: one flight per AND layer.
+  // `prog`, a dense circuit, on `in`: one flight per AND layer, after the COT check when
+  // the inputs' draws left their COTs unchecked.
   SharedWires share_evaluate(const circuit::BooleanProgram &prog, const SharedWires &in) {
     require_no_job_("AGMPCSession::share_evaluate");
     require_mine_(in, "AGMPCSession::share_evaluate");

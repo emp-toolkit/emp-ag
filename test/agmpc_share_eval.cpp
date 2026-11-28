@@ -3,7 +3,7 @@
 // come from every owner (share_input), from the pool (share_random, revealed to get their
 // values) and as public bits (share_public); each circuit is evaluated (share_evaluate) and
 // its outputs revealed to everyone and to one party, then checked against the circuit
-// evaluated in the clear. The evaluation takes one flight per AND layer, so the layer
+// evaluated in the clear. The evaluation runs one Beaver layer per AND layer, so the layer
 // count must equal the circuit's AND depth. test/CMakeLists.txt builds it at nP = 2, 3, 4
 // and with an 80-bit tag; the SHARE_* switches select the misuse and cheating cases.
 #include "emp-tool/emp-tool.h"
@@ -145,7 +145,8 @@ int main(int argc, char **argv) {
     const std::vector<uint8_t> want = clear_eval(p, clear, &depth);
     const int64_t layers_before = sess.share_layers();
     const Wires out = sess.share_evaluate(p, in);
-    check(sess.share_layers() - layers_before == (int64_t)depth, "one flight per AND layer", party);
+    check(sess.share_layers() - layers_before == (int64_t)depth, "one Beaver layer per AND layer",
+          party);
     const std::optional<emp::session::Bits> got = sess.share_reveal(out, PUBLIC);
     check(got.has_value() && *got == want, "outputs revealed to everyone", party);
     const int to = 1 + (int)(rng() % nP);

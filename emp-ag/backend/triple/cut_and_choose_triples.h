@@ -610,11 +610,12 @@ private:
 };
 
 // The AND gates' products from cut-and-choose triples (triple/and_prep.h). Per call: take
-// one banked triple per gate, draw the call's coin (Fiat-Shamir at nP == 2,
-// commit-then-open at nP > 2) and fold at it the consistency check of the shares drawn
-// since the last call (a no-op when a batch generated in take() folded them at its own
-// coin), then Beaver (triple/beaver.h). Every banked triple was checked before it was
-// banked, and none is served twice.
+// one banked triple per gate; run the COT check of every share drawn since the last one;
+// draw the call's coin (Fiat-Shamir at nP == 2, commit-then-open at nP > 2) and fold at it
+// the consistency check of the shares drawn since the last call (the COT check and the
+// fold do nothing after a batch generated in take(), which did them); then Beaver
+// (triple/beaver.h). Every banked triple was checked before it was banked, and none is
+// served twice.
 template <int nP, class OpenCheck = DefaultOpenCheck<nP>>
 class CutAndChoosePrep : public AndPrep<nP> {
 public:
@@ -641,6 +642,14 @@ public:
     if (n == 0) return zero_block;
     const int L = (int)n;
     bank_.take(n, mac_, key_);
+    // A refill checks the COTs it draws together with every earlier draw; a call served
+    // from the bank draws none. Either way the COTs behind the walk's masks pass their
+    // check here, before x and y and the garbled rows that follow. The rows carry each
+    // garbler's keys on those masks, so a receiver that saw them before its check could
+    // test guesses of that garbler's Delta offline, then answer its check so that it
+    // passes. After a refill this is a no-op; otherwise the check is an exchange of its
+    // own, so x leaves one flight later than it would without it.
+    abit_.maybe_flush_cot_check();
     const int any_peer = (party_ == 1) ? 2 : 1;
     block coin;
     if constexpr (nP == 2)

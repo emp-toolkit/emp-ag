@@ -6,8 +6,9 @@
 // is one Beaver multiplication (triple/beaver.h) against random triples from a bank
 // (TripleBank, triple/and_prep.h). A layer's x and y go to every peer in one flight with
 // the pairwise check's tag riding it (ashare/open_check.h), and the check settles before
-// the layer's products are formed, so a layer costs one flight. AND gates are scheduled by
-// their AND depth.
+// the layer's products are formed, so a layer costs one flight. A layer whose inputs a
+// draw left unchecked first runs the COT check, one flight more; the evaluation's later
+// layers do not. AND gates are scheduled by their AND depth.
 //
 // The opened x and y are padded by the triples' a and b and reveal nothing. A value
 // derived from the evaluation leaves only through an opening of its own, which flushes the
@@ -71,6 +72,10 @@ public:
       }
     });
     bank_.take(n, mac_, key_);
+    // The COTs behind the layer's inputs pass their check before x and y leave: a draw
+    // such as share_random() leaves them unchecked, and a layer served from the bank draws
+    // none. A no-op once they are checked, as after a refill.
+    abit_.maybe_flush_cot_check();
     const TripleRow<nP> t = strided_row<nP>(mac_, key_, 0, n, party_);
     const auto runs = beaver_.begin(check_, 0, n);
     beaver_.open(check_, runs, t, n);

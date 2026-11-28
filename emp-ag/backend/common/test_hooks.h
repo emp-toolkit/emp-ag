@@ -7,11 +7,14 @@
 // A build compiles the hooks in only with -DEMP_AG_TEST_HOOKS, which emp-ag's test
 // directory sets and nothing else does. Everywhere else kTestHooks is false and every
 // hook site is `if constexpr (kTestHooks)` (or #ifdef EMP_AG_TEST_HOOKS around a
-// declaration), so none of them generates code.
+// declaration), so none of them changes what a party computes or sends; at most a hook's
+// flag remains, always false.
 //
 // In a hooks build, a process runs with the hooks named in the environment variable
-// EMP_AG_TEST_HOOKS, read once: a comma-separated list of hook names, and flip_party=<p>
-// for the party some row hooks make cheat (default: the last). An unknown name aborts.
+// EMP_AG_TEST_HOOKS, read once: a comma-separated list of hook names, flip_party=<p>
+// for the party some row hooks make cheat (default: the last), and tamper_draw=<k> for
+// the share draw whose COT corrections party 1 corrupts (default: none). An unknown name
+// aborts.
 //
 // A hooks build also moves emp-ag's declarations into an inline namespace (the
 // EMP_AG_*NAMESPACE_BEGIN macros below), so that code built with hooks and code built
@@ -57,6 +60,7 @@ struct TestHooks {
   EMP_AG_TEST_HOOK_FLAGS(EMP_AG_TEST_HOOK_FIELD_)
 #undef EMP_AG_TEST_HOOK_FIELD_
   int flip_party = 0;   // the garbler the row hooks make cheat; 0 means the last party
+  int tamper_draw = -1;  // the share draw (from 0) tamper_draw=<k> corrupts; -1 means none
 };
 
 // A comma-separated hook list, as EMP_AG_TEST_HOOKS holds it.
@@ -86,6 +90,12 @@ inline TestHooks parse_test_hooks(const char *spec) {
       expecting(!value.empty() && value.find_first_not_of("0123456789") == std::string::npos,
                 "EMP_AG_TEST_HOOKS: flip_party takes a party id");
       h.flip_party = std::stoi(value);
+      known = true;
+    }
+    if (name == "tamper_draw") {
+      expecting(!value.empty() && value.find_first_not_of("0123456789") == std::string::npos,
+                "EMP_AG_TEST_HOOKS: tamper_draw takes a draw index");
+      h.tamper_draw = std::stoi(value);
       known = true;
     }
     expecting(known, [&] { return "EMP_AG_TEST_HOOKS: unknown hook " + name; });
