@@ -389,10 +389,11 @@ std::vector<unsigned char> AGMPCProtocol<nP, Cfg>::open_computation_input_masks_
 // an aShare under this session's global keys (Lambda 0, so the source bundle is the
 // value's sharing). Every party opens d = source ^ mask under the MAC check of
 // open_to_targets, and Lambda = d: the computation's input is then exactly the
-// source's value. Opening the mask to the slot's owner at prepare time does not change
-// this: the other parties learn only d, as from a broadcast. As before every other
-// opening, the deferred COT check and check2 run first: the caller may have drawn COTs
-// (draw_cots) for the sources since prepare_computation; with none drawn, nothing is sent.
+// source's value, and every party learns only d. The slot's mask is never opened on its
+// own (open_computation_input_masks_ skips it): a party holding the mask would read the
+// source's value from d. As before every other opening, the deferred COT check and
+// check2 run first: the caller may have drawn COTs (draw_cots) for the sources since
+// prepare_computation; with none drawn, nothing is sent.
 template <int nP, class Cfg>
 void AGMPCProtocol<nP, Cfg>::bind_computation_inputs_(
     SecureWires<nP> &target, const std::vector<int> &owner,
