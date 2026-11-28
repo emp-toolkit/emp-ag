@@ -22,6 +22,10 @@ EMP_AG_NAMESPACE_BEGIN
 // One flattened binding entry per circuit input wire.  owner[w] == 0 means that
 // wire is soldered from an already-authenticated source; owner[w] in [1,nP]
 // means clear[w] is the staged clear bit (real only at its owner, dummy elsewhere).
+// link[w] >= 0 means wire w repeats a staged input already bound at the earlier wire
+// link[w]: a staged input passed twice is one input, which its owner broadcasts once,
+// at its first wire, and each repeat takes that wire's value through an opened
+// difference of masks. A repeat has owner 0 and its source entries are unused.
 // The source arrays are still full-width so the binder can stream one contiguous
 // target order; staged positions contain canonical zeros and are never consumed.
 template <int nP>
@@ -30,6 +34,7 @@ struct PreparedInputBinding {
   std::vector<unsigned char> clear;
   std::vector<unsigned char> source_lambda;
   AShareBundleVec<nP> source_bundle;
+  std::vector<int> link;   // per wire: -1, or the first wire of the staged input it repeats
 
   size_t size() const { return owner.size(); }
 };

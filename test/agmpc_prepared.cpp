@@ -100,8 +100,9 @@ int main(int argc, char **argv) {
   }
 
   // Move ownership of a handle and destroy the Circuit before online use. The
-  // material owns the immutable program, and duplicate staged arguments bind
-  // independently while retaining one reusable representation of the source.
+  // material owns the immutable program. A staged argument passed twice is one
+  // input: its owner broadcasts it once, the repeat is linked to the first wire,
+  // and the value keeps one reusable representation.
   {
     using P = decltype(sess.prepare(
         cf::compile_linear<rec::UInt<8>, rec::UInt<8>>(

@@ -175,6 +175,15 @@ add_np_variant(agmpc_prepared_input_equiv_np3 agmpc_prepared_cheat.cpp 3 DEFS CH
 # Delta. Corrupt a non-value MAC bit after ordinary authentication and require
 # the prepared soldering open to reject it before evaluation.
 add_np_variant(agmpc_prepared_adopt_mac_np2 agmpc_prepared_cheat.cpp 2 DEFS CHEAT_NP=2 HOOKS corrupt_adopted_share PASS_RE "open_to_targets: share-MAC hash mismatch")
+# A staged input passed twice is one input: its owner broadcasts it once, and the repeat takes
+# the first wire's value through an opened difference of masks. flip_repeat: party 1 corrupts
+# its MAC on that difference, which the opening's MAC check must reject.
+add_np_variant(agmpc_prepared_repeat_mac_np2 agmpc_prepared_cheat.cpp 2 DEFS CHEAT_NP=2 HOOKS flip_repeat PASS_RE "open_to_targets: share-MAC hash mismatch")
+add_np_variant(agmpc_prepared_repeat_mac_np3 agmpc_prepared_cheat.cpp 3 DEFS CHEAT_NP=3 HOOKS flip_repeat PASS_RE "open_to_targets: share-MAC hash mismatch")
+# split_repeat: the owner offers a second value for the repeat, which the run must ignore,
+# so the circuit x ^ y still computes 0.
+add_np_variant(agmpc_prepared_split_repeat_np2 agmpc_prepared_cheat.cpp 2 DEFS CHEAT_NP=2 HOOKS split_repeat PASS_RE "the repeat took its first wire's value")
+add_np_variant(agmpc_prepared_split_repeat_np3 agmpc_prepared_cheat.cpp 3 DEFS CHEAT_NP=3 HOOKS split_repeat PASS_RE "the repeat took its first wire's value")
 
 # The paired prepare-only runs prove row corruption is stored without aborting
 # during the offline phase; the variants above then require its online MACCheck

@@ -1,11 +1,16 @@
 // Fault injection through the offline-prepared path. Corrupted stored rows must
 // remain latent until the online c_gamma check, staged input equivocation must
-// be rejected even by a zero-AND circuit, and a forged externally authenticated
-// bundle must fail its soldering open before evaluation.
+// be rejected even by a zero-AND circuit, a forged externally authenticated
+// bundle must fail its soldering open before evaluation, and a corrupted share of
+// the difference that links a repeated staged input to its first wire must fail
+// that opening's MAC check. With split_repeat the owner offers a second value for a
+// repeated staged input, which the run must ignore: that variant passes on the right
+// output instead of an abort.
 #include "emp-tool/emp-tool.h"
 #include "emp-ag/emp-ag.h"
 #include "../test_options.h"
 #include <iostream>
+#include <optional>
 #include <string>
 
 using namespace emp;
@@ -37,6 +42,26 @@ int main(int argc, char **argv) {
     auto adopted =
         sess.adopt_authenticated_input<Bit>(source.wire_bundle.data());
     auto out = sess.run(std::move(prepared), adopted);
+    (void)sess.reveal(out, PUBLIC);
+  } else if (ag::hooks().split_repeat) {
+    // The owner of a staged input passed twice offers a second value for the repeat. A
+    // repeat takes its first wire's value, so the circuit x ^ y still computes 0.
+    auto circuit = cf::compile_linear<rec::Bit, rec::Bit>([](auto x, auto y) { return x ^ y; });
+    auto prepared = sess.prepare(circuit);
+    auto x = sess.input<Bit>(1, party == 1);
+    const std::optional<bool> out = sess.reveal(sess.run(std::move(prepared), x, x), PUBLIC);
+    if (out.has_value() && !*out) {
+      std::cout << "agmpc_prepared_cheat[np=" << nP
+                << "]: the repeat took its first wire's value\n";
+      return 0;
+    }
+  } else if (ag::hooks().flip_repeat) {
+    // A staged input passed twice is one input: the repeat takes the first wire's value
+    // through an opened difference of masks, whose MAC check must reject a corrupted share.
+    auto circuit = cf::compile_linear<rec::Bit, rec::Bit>([](auto x, auto y) { return x ^ y; });
+    auto prepared = sess.prepare(circuit);
+    auto x = sess.input<Bit>(1, party == 1);
+    auto out = sess.run(std::move(prepared), x, x);
     (void)sess.reveal(out, PUBLIC);
   } else {
     // A zero-AND circuit under flip_input_lambda, so that only the input echo can catch

@@ -389,6 +389,7 @@ public:
     binding.clear.assign(n, 0);
     binding.source_lambda.assign(n, 0);
     binding.source_bundle.resize(n);
+    binding.link.assign(n, -1);
     std::unordered_set<uint32_t> staged_used;
     std::unordered_map<uint32_t, size_t> first_target;
     bool has_staged = false;
@@ -400,11 +401,24 @@ public:
         const StagedInput &s = staged_inputs_[loc.record];
         expecting(s.token == prepared.slot_.token_,
                   "AGMPCSession::run: staged input belongs to another prepared execution");
-        binding.owner[w] = s.owner;
-        binding.clear[w] = s.bits[loc.bit];
         zero_share(binding.source_bundle[w]);
+        const auto [first, is_first] = first_target.try_emplace(id, w);
+        unsigned char bit = s.bits[loc.bit];
+        if constexpr (ag::kTestHooks) {
+          // TEST-ONLY (hook split_repeat): the owner holds the complement for every repeat
+          // of a staged input, as an owner choosing a second value would.
+          if (ag::hooks().split_repeat && !is_first && s.owner == proto_.party) bit ^= 1;
+        }
+        // A staged input passed again is the same input: each repeat is linked to its
+        // first wire, so the owner broadcasts it once (bind_prepared_inputs_), and no
+        // value the owner holds for a repeat is used.
+        if (!is_first) {
+          binding.link[w] = (int)first->second;
+          continue;
+        }
+        binding.owner[w] = s.owner;
+        binding.clear[w] = bit;
         staged_used.insert(id);
-        first_target.try_emplace(id, w);
         has_staged = true;
       } else {
         auto cit = carried_.find(id);
@@ -420,9 +434,8 @@ public:
     typename Engine::PreparedRunResult result =
         engine_.run_prepared(*material, binding);
 
-    // A staged input becomes an ordinary reusable authenticated value.  If the
-    // same recorder id was supplied more than once, either target is a valid
-    // representation; retain the first circuit-input occurrence.
+    // A staged input becomes an ordinary reusable authenticated value: its first
+    // circuit-input occurrence, to which every repeat was linked.
     for (const auto &[id, w] : first_target)
       carry_load_(carried_[id], result.bound_inputs, w);
     retain_unused_staged_(staged_used);

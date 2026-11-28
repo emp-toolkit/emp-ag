@@ -170,8 +170,10 @@ SecureWires<nP> AGMPCProtocol<nP, Cfg>::process_input(const bool *inputs, int n,
 // Broadcast the owner-computed input masks and realize F_BC for them.  `wires_of`
 // contains only the wires whose masks need an owner broadcast; prepared soldered
 // inputs are already fixed by an authenticated public open and are deliberately
-// omitted.  The echo still covers the complete Lambda vector whenever at least one
-// owner broadcast occurs, so mixed staged/persistent binding has one agreed view.
+// omitted.  Whenever at least one owner broadcast occurs the echo covers the whole
+// Lambda vector, so mixed staged/persistent binding has one agreed view; a repeated
+// staged input holds 0 there, and its Lambda follows afterwards from its echoed first
+// wire and its MAC-checked difference.
 template <int nP, class Cfg>
 void AGMPCProtocol<nP, Cfg>::broadcast_input_masks_(
     SecureWires<nP> &sw, const std::vector<std::vector<int>> &wires_of) {
@@ -272,11 +274,16 @@ SecureWires<nP> AGMPCProtocol<nP, Cfg>::make_prepared_inputs_(int n,
 //
 //   staged:      open lambda_target only to owner, then Lambda=x^lambda_target;
 //   persistent:  open d=lambda_source^lambda_target to all, then
-//                Lambda_target=Lambda_source^d.
+//                Lambda_target=Lambda_source^d;
+//   a repeat:    the staged input of the earlier wire f, passed again: open
+//                d=lambda_f^lambda_target to all, then, once the owner's broadcast
+//                has fixed Lambda_f, Lambda_target=Lambda_f^d.
 //
-// Both cases end in the same prepared target representation.  Owner broadcasts
+// Every case ends in the same prepared target representation.  Owner broadcasts
 // are batched and echoed once, then all selected target labels are exchanged in
-// one input-label message per garbler.
+// one input-label message per garbler.  A repeat takes no broadcast of its own: with
+// one, a corrupt owner could broadcast different values for the two wires of one
+// input.
 template <int nP, class Cfg>
 void AGMPCProtocol<nP, Cfg>::bind_prepared_inputs_(
     SecureWires<nP> &target, const PreparedInputBinding<nP> &binding) {
@@ -285,7 +292,8 @@ void AGMPCProtocol<nP, Cfg>::bind_prepared_inputs_(
             "bind_prepared_inputs: target width mismatch");
   expecting(binding.clear.size() == (size_t)n &&
                 binding.source_lambda.size() == (size_t)n &&
-                binding.source_bundle.size() == (size_t)n,
+                binding.source_bundle.size() == (size_t)n &&
+                binding.link.size() == (size_t)n,
             "bind_prepared_inputs: binding arrays differ in width");
   if (n == 0) return;
 
@@ -293,9 +301,29 @@ void AGMPCProtocol<nP, Cfg>::bind_prepared_inputs_(
   std::vector<std::vector<int>> open_targets(nP + 1);
   std::vector<std::vector<int>> owner_wires(nP + 1);
   std::vector<int> mine_pos((size_t)n, -1);
+  [[maybe_unused]] bool repeat_flipped = false;
   for (int w = 0; w < n; ++w) {
     const int owner = binding.owner[w];
-    if (owner == 0) {
+    const int first = binding.link[w];
+    if (first >= 0) {
+      expecting(first < w && binding.owner[first] >= 1 && binding.link[first] < 0 &&
+                    owner == 0,
+                "bind_prepared_inputs: a repeat must name the earlier staged wire it repeats");
+      xor_share(opened_base[w], target.wire_bundle[w], target.wire_bundle[first]);
+      if constexpr (kTestHooks) {
+        // TEST-ONLY (hook flip_repeat): party 1 corrupts its MAC on the first repeat's
+        // difference toward the peer in its slot 0, as it would have to in order to open
+        // a different difference. The opening's MAC check must abort.
+        if (hooks().flip_repeat && party == 1 && !repeat_flipped) {
+          opened_base[w].mac(0) ^= makeBlock(0, 2);   // bit 1: the share bit stays
+          repeat_flipped = true;
+        }
+      }
+      for (int t = 1; t <= nP; ++t) {
+        if (t == party) mine_pos[w] = (int)open_targets[t].size();
+        open_targets[t].push_back(w);
+      }
+    } else if (owner == 0) {
       xor_share(opened_base[w], target.wire_bundle[w],
                 binding.source_bundle[w]);
       for (int t = 1; t <= nP; ++t) {
@@ -320,6 +348,10 @@ void AGMPCProtocol<nP, Cfg>::bind_prepared_inputs_(
   std::vector<unsigned char> opened =
       open_to_targets(opened_base.data(), open_targets);
   for (int w = 0; w < n; ++w) {
+    if (binding.link[w] >= 0) {   // set once its first wire is fixed, below
+      target.Lambda[w] = 0;
+      continue;
+    }
     if (binding.owner[w] == 0) {
       target.Lambda[w] =
           (unsigned char)((opened[(size_t)mine_pos[w]] ^
@@ -331,6 +363,10 @@ void AGMPCProtocol<nP, Cfg>::bind_prepared_inputs_(
   }
 
   broadcast_input_masks_(target, owner_wires);
+  for (int w = 0; w < n; ++w)
+    if (binding.link[w] >= 0)
+      target.Lambda[w] = (unsigned char)((opened[(size_t)mine_pos[w]] ^
+                                          target.Lambda[(size_t)binding.link[w]]) & 1);
   exchange_input_labels_(target, n);
 }
 
