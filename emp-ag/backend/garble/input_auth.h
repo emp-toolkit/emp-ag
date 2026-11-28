@@ -49,7 +49,8 @@ std::vector<SecureWires<nP>> AGMPCProtocol<nP, Cfg>::process_inputs(
   // Each share-bit λ_w^i is implicit in bit0(sw.wire_bundle[w].mac(0)).
   // The draw's share-consistency view stays pending: the open below
   // publishes only Λ_w = λ_w ⊕ x_w, which the owner's own share masks whatever
-  // bits the other parties hold, and the next open check or decode settles it.
+  // bits the other parties hold. The parties compare it before the next Beaver
+  // opening or decode.
   abit->draw(n_total, sw.wire_bundle);
   abit->maybe_flush_cot_check();
 
@@ -108,7 +109,8 @@ std::vector<SecureWires<nP>> AGMPCProtocol<nP, Cfg>::process_inputs(
 // opened to the owner only; the owner broadcasts x ^ mask (echoed at nP > 2), and every
 // party folds that public bit into its share of the mask, giving an aShare of x. The
 // draw's consistency view stays pending, as in process_inputs: the broadcast reveals only
-// x ^ mask, and the next open check or opening settles it.
+// x ^ mask, and the parties compare it before the next Beaver opening or opening of
+// shares.
 template <int nP, class Cfg>
 AShareBundleVec<nP> AGMPCProtocol<nP, Cfg>::share_inputs(int owner, const unsigned char *bits,
                                                          int n) {

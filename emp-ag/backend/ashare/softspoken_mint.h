@@ -149,10 +149,10 @@ class SoftSpokenMint {
 				// shares disagree across peers while every MAC stays valid. The
 				// share-consistency check must abort.
 				split = hooks().split_choice && party == 2 && peer == 3;
-				// TEST-ONLY (hook split_first_draw): only the session's first draw is split
-				// (the input masks), so the triples stay consistent and only that draw's
-				// check2 views disagree.
-				if (hooks().split_first_draw) split = split && test_draws_ == 0;
+				// TEST-ONLY (hook split_draw=<k>): only the session's draw k is split, for
+				// example the input masks, so the triples stay consistent and only that
+				// draw's check2 views disagree.
+				if (hooks().split_draw >= 0) split = split && test_draws_ == hooks().split_draw;
 				// TEST-ONLY (hook tamper_draw=<k>): in the session's draw k, party 1
 				// complements the first COT correction it sends party 2 on lane 0, so every
 				// COT of that chunk is inconsistent and the two ends' transcripts differ

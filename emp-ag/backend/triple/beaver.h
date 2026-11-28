@@ -165,9 +165,11 @@ public:
   // Check every opening of the call and write out[i] = lambda_alpha_i lambda_beta_i.
   // check_earlier(runs.earlier) feeds the checks of the values the caller opened before x
   // once the check is sealed (with tags that ride the bits, only their expected() halves).
-  // The symmetric check's zero test also agrees on the view of the aShare consistency
-  // check of every share minted since the last one; with the pairwise check that view is
-  // settled on its own here.
+  // Callers compare the parties' views of the aShare consistency check of the shares
+  // behind x and y before open() sends them (triple/leaky_and_prep.h,
+  // triple/cut_and_choose_triples.h, triple/share_eval.h). A view still pending here
+  // joins the symmetric check's zero test; with the pairwise check it is settled on its
+  // own.
   template <class CheckEarlier>
   void finish(OpenCheck &check, AShareSource<nP> &abit, const Runs &runs,
               const TripleRow<nP> &t, int L, CheckEarlier &&check_earlier,

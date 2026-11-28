@@ -487,8 +487,9 @@ class AShareGen final : public AShareSource<nP> {
 	// one set of bits only if it sent every peer the same bw. bw goes out without an echo
 	// of its own; every party's view of the opening -- each party's bw as received --
 	// feeds pending_check2_view_ instead, and a later agreement aborts unless all parties
-	// report the same view digest: the AND gates' open check (take_pending_check2 +
-	// SymmetricOpenCheck::agree) or settle_check2(). With one bw per party, a party whose
+	// report the same view digest: one a protocol runs anyway (take_pending_check2: the
+	// leaky ANDs' commitment flight, or an open check's zero test) or settle_check2(),
+	// before Beaver's openings or any reveal. With one bw per party, a party whose
 	// tags all pass holds the same bits toward every peer, or has forged a MAC: on the
 	// outputs except with probability 2^-128 over the coefficients; on the hiding shares
 	// of one draw always, as a sum of distinct X^k is not zero. Draws checked together

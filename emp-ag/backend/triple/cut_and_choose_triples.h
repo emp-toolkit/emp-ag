@@ -611,11 +611,11 @@ private:
 
 // The AND gates' products from cut-and-choose triples (triple/and_prep.h). Per call: take
 // one banked triple per gate; run the COT check of every share drawn since the last one;
-// draw the call's coin (Fiat-Shamir at nP == 2, commit-then-open at nP > 2) and fold at it
-// the consistency check of the shares drawn since the last call (the COT check and the
-// fold do nothing after a batch generated in take(), which did them); then Beaver
-// (triple/beaver.h). Every banked triple was checked before it was banked, and none is
-// served twice.
+// draw the call's coin (Fiat-Shamir at nP == 2, commit-then-open at nP > 2), fold at it
+// the consistency check of the shares drawn since the last call, and compare the
+// parties' views of it (the COT check, the fold and the comparison do nothing after a
+// batch generated in take(), which did them); then Beaver (triple/beaver.h). Every banked
+// triple was checked before it was banked, and none is served twice.
 template <int nP, class OpenCheck = DefaultOpenCheck<nP>>
 class CutAndChoosePrep : public AndPrep<nP> {
 public:
@@ -657,6 +657,10 @@ public:
     else
       coin = sampleRandom<nP>(mesh_.io, &prg_, mesh_.pool, party_, sid_);
     abit_.fold_check2(coin);
+    // Every party compares its view of the consistency check of the shares behind x and y
+    // with every peer before x and y leave (nP > 2; a refill compared its own and every
+    // earlier one, so then nothing is pending and nothing is sent).
+    abit_.settle_check2();
     const TripleRow<nP> t = strided_row<nP>(mac_, key_, 0, L, party_);
     const auto runs = beaver_.begin(check_, 0, L);
     beaver_.open(check_, runs, t, L);

@@ -13,7 +13,8 @@
 //            opens it.
 //   nP >= 3  one random linear combination of every row's windowed values, committed and
 //            opened in two flights. Its challenge continues the caller's coin stream,
-//            after the rotations.
+//            after the rotations. The commitment flight can also carry the caller's view
+//            of the share-consistency check, which every party compares on arrival.
 //
 // Implementation choices:
 //
@@ -29,6 +30,7 @@
 //     the check needs binding.
 //
 #include "emp-ag/backend/ashare/share.h"       // LSB1
+#include "emp-ag/backend/ashare/source.h"      // PendingCheck2
 #include "emp-ag/backend/common/fs_hash.h"     // FsHash
 #include "emp-ag/backend/common/feq.h"         // fs_coin_pair_group, symmetric F_eq
 #include "emp-ag/backend/common/fzero.h"       // fzero_xor
@@ -437,10 +439,16 @@ public:
 
   // The check over every row of the call. nP>=3: ONE batched RLC zero-sum over all rows'
   // stashed windowed alpha vectors, its challenge phi_cat continuing `prg` (the stream the
-  // rotations were drawn from, so it rides the same post-commitment coin). nP==2: the
-  // terminal F_eq.
-  void finish_check(PRG &prg, const FeqSymmetric2PC &feq2) {
+  // rotations were drawn from, so it rides the same post-commitment coin). `views`, when
+  // given with any set, is this party's view of the share-consistency check
+  // (AShareSource::take_pending_check2): it rides the commitment flight, and every party
+  // compares the views it receives with its own before the check opens anything. nP==2:
+  // the terminal F_eq.
+  void finish_check(PRG &prg, const FeqSymmetric2PC &feq2,
+                    const PendingCheck2 *views = nullptr) {
     const int party = party_;
+    expecting(nP >= 3 || views == nullptr || !views->any,
+              "leaky ANDs: there is no share-consistency view at nP == 2");
     if constexpr (nP >= 3) {
       ThreadPool *pool = mesh_.pool;
       NetIOMP<nP> *io = mesh_.io;
@@ -483,17 +491,25 @@ public:
       role_bound_commitment(dgst[party], sid_,
                             "emp-ag:laand-alpha", party,
                             ip[party].data(), sizeof(block) * 2);
+      const bool carry_views = views != nullptr && views->any;
+      char peer_views[nP + 1][FsHash::DIGEST_SIZE];
       vector<future<void>> ares;
       for (int peer = 1; peer <= nP; ++peer) if (peer != party) {
-        ares.push_back(pool->enqueue([io, &dgst, peer, party]() {
+        ares.push_back(pool->enqueue([io, &dgst, views, carry_views, peer, party]() {
           io->send_data(peer, dgst[party], FsHash::DIGEST_SIZE);
+          if (carry_views) io->send_data(peer, views->view, FsHash::DIGEST_SIZE);
           io->flush(peer);
         }));
-        ares.push_back(pool->enqueue([io, &dgst, peer]() {
+        ares.push_back(pool->enqueue([io, &dgst, &peer_views, carry_views, peer]() {
           io->recv_data(peer, dgst[peer], FsHash::DIGEST_SIZE);
+          if (carry_views) io->recv_data(peer, peer_views[peer], FsHash::DIGEST_SIZE);
         }));
       }
       joinNclean(ares);
+      if (carry_views)
+        for (int peer = 1; peer <= nP; ++peer) if (peer != party)
+          expecting(memcmp(peer_views[peer], views->view, FsHash::DIGEST_SIZE) == 0,
+                    "cheat aShare: parties saw different consistency values\n");
       char view_digest[FsHash::DIGEST_SIZE];
       FsHash::hash_once(view_digest, dgst[1], nP * FsHash::DIGEST_SIZE);
       char peer_view[nP + 1][FsHash::DIGEST_SIZE];

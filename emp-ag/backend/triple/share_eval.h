@@ -7,8 +7,10 @@
 // (TripleBank, triple/and_prep.h). A layer's x and y go to every peer in one flight with
 // the pairwise check's tag riding it (ashare/open_check.h), and the check settles before
 // the layer's products are formed, so a layer costs one flight. A layer whose inputs a
-// draw left unchecked first runs the COT check, one flight more; the evaluation's later
-// layers do not. AND gates are scheduled by their AND depth.
+// draw left unchecked first runs the COT check, and at nP > 2 one whose shares include a
+// draw no comparison has covered yet first compares the parties' views of their
+// consistency check; each is one flight more, and the evaluation's later layers need
+// neither. AND gates are scheduled by their AND depth.
 //
 // The opened x and y are padded by the triples' a and b and reveal nothing. A value
 // derived from the evaluation leaves only through an opening of its own, which flushes the
@@ -76,6 +78,10 @@ public:
     // such as share_random() leaves them unchecked, and a layer served from the bank draws
     // none. A no-op once they are checked, as after a refill.
     abit_.maybe_flush_cot_check();
+    // Every party compares its view of the consistency check of the shares behind x and y
+    // with every peer before x and y leave (nP > 2): one flight when a draw since the last
+    // comparison left a view pending, as the layer's inputs may have, and none otherwise.
+    abit_.settle_check2();
     const TripleRow<nP> t = strided_row<nP>(mac_, key_, 0, n, party_);
     const auto runs = beaver_.begin(check_, 0, n);
     beaver_.open(check_, runs, t, n);

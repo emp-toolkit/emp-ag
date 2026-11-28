@@ -12,10 +12,16 @@
 //     the views two honest parties would reveal different outputs.
 //   split_delta -- party 2's global key toward party 3 differs from the one
 //     toward everyone else; check1 on the first draw aborts ("cheat check1").
-// With the and argument the circuit has one AND, so the triple call's open check agrees on
-// the views; split_first_draw then splits only the input draw, which keeps the
-// triples consistent, and that agreement aborts ("open check: parties saw different
-// values opened without an echo").
+// With the and argument the circuit has one AND, so the call of the AND gates' protocol
+// compares the views on its leaky-AND check's commitment flight, before Beaver's x;
+// split_draw=0 then splits only the first input's draw, which keeps the triples
+// consistent, and that comparison aborts ("cheat aShare: parties saw different
+// consistency values"). With the bank argument and cut-and-choose triples (cnc=<batch>),
+// a first AND fills the bank and a third input's draw is the split one (split_draw names
+// it); the next AND gates are served from the bank alone, and their call must compare the
+// views before x and y leave: the same abort, where comparing them only after x, in the
+// symmetric open check, would abort with "open check: parties saw different values
+// opened without an echo".
 // Otherwise the circuit is PURE-LINEAR (c = a ^ b), so no triple is generated and no open
 // check runs: the consistency views are still pending at the reveal, where settle_check2()
 // must agree on them, so every honest party aborts with "cheat aShare" there or at the tag
@@ -28,7 +34,7 @@
 // that abort fires.
 #include "emp-tool/emp-tool.h"
 #include "emp-ag/emp-ag.h"
-#include "../test_args.h"
+#include "../test_options.h"
 using namespace std;
 using namespace emp;
 #ifndef CONSISTENCY_NP
@@ -40,14 +46,21 @@ int main(int argc, char **argv) {
   int party = parse_party(argv, nP);
   if (party > nP) return 0;
   ThreadPool pool(ag::default_pool_size(nP));
-  AGMPCSession<nP> sess(party, peer_port(), nullptr, &pool);
+  const TestArgs args(argc, argv, {"and", "bank", TEST_OPTION_ARGS});
+  AGMPCSession<nP> sess(party, peer_port(), nullptr, &pool, test_options(args));
   using U32 = UInt_T<typename AGMPCSession<nP>::ctx_t, 32>;
   auto a = sess.input<U32>(1, party == 1 ? 0xa5c3f00du : 0);
   auto b = sess.input<U32>(2, party == 2 ? 0x1234abcdu : 0);
-  // and: one call of the AND gates' protocol, whose open check agrees on the views;
-  // otherwise pure-linear: no triples, no open check.
-  auto c = TestArgs(argc, argv, {"and"}).has("and") ? (a & b) : (a ^ b);
-  (void)sess.reveal(c, PUBLIC);   // aborts by here (settle_check2 before the reveal)
+  if (args.has("bank")) {
+    (void)sess.reveal(a & b, PUBLIC);   // fills the bank
+    auto c = sess.input<U32>(1, party == 1 ? 0x0f1e2d3cu : 0);
+    (void)sess.reveal(c & a, PUBLIC);   // served from the bank; aborts by here
+  } else {
+    // and: one call of the AND gates' protocol, which compares the views before x;
+    // otherwise pure-linear: no triples, no open check.
+    auto c = args.has("and") ? (a & b) : (a ^ b);
+    (void)sess.reveal(c, PUBLIC);   // aborts by here (settle_check2 before the reveal)
+  }
   cout << "agmpc_share_consistency[np=" << nP << ",party=" << party
        << "]: BAD! inconsistent shares NOT detected" << endl;
   return 1;

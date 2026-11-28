@@ -347,10 +347,11 @@ class SilentFerretMint {
 	// TEST-ONLY (hook split_choice): party 2 holds the complement of its bits toward party
 	// 3, with valid MACs, as if party 3 had taken a correction d = 1 from it: party 2 flips
 	// bit 0 of its MACs from party 3, and party 3 adds Δ ⊕ e0 to its keys on party 2's
-	// bits. Nothing is sent. With split_first_draw, the first draw only.
+	// bits. Nothing is sent. With split_draw=<k>, draw k only.
 	void test_split_choice_([[maybe_unused]] BlockVec MAC[nP + 1], [[maybe_unused]] BlockVec KEY[nP + 1],
 	                        [[maybe_unused]] int n, [[maybe_unused]] block dxor) {
-		[[maybe_unused]] const bool split = !hooks().split_first_draw || test_draws_ == 0;
+		[[maybe_unused]] const bool split =
+			hooks().split_draw < 0 || test_draws_ == hooks().split_draw;
 		if constexpr (nP >= 3) {
 			if (!split) return;
 			if (party_ == 2)

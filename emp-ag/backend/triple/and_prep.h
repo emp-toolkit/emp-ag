@@ -20,18 +20,17 @@
 //      (above all, a leaky AND's hashed operand a), and lambda_beta at most one whose
 //      leakage excludes it.
 //   3. It uses fresh aShares, each once, and consumes no triple twice.
-//   4. Before run() returns, the consistency check (check2) of every share drawn since
-//      the last call is folded at a coin drawn after those shares, and every value it
-//      opened is checked against its MACs. These shares include the walk's output masks,
-//      which are drawn with their check2 deferred. After run() the garbling settles any
-//      check2 view still unagreed (AShareSource::settle_check2), and aborts if a draw was
-//      never folded.
-//      A protocol may instead agree on that view itself, inside an agreement it runs
-//      anyway, to save the round: it takes the view (AShareSource::take_pending_check2)
-//      and must then put it into an agreement that aborts unless every party holds the
-//      same view, before run() returns. Taking the view clears it, so the garbling no
-//      longer sees it: a view taken and never agreed on goes unchecked, and nothing
-//      aborts.
+//   4. Before Beaver's x (and y) leave, the consistency check (check2) of every share
+//      drawn since the last call is folded at a coin drawn after those shares, and at
+//      nP > 2 every party has compared its view of that check with every peer. These
+//      shares include the walk's output masks, which are drawn with their check2
+//      deferred. The comparison is either its own flight (AShareSource::settle_check2) or
+//      rides an agreement the protocol runs anyway: the protocol takes the view
+//      (AShareSource::take_pending_check2) and puts it into an agreement that aborts
+//      unless every party holds the same view. Taking the view clears it, so a view taken
+//      and never agreed on goes unchecked, and nothing aborts. Every value the check
+//      opened is checked against its MACs before run() returns. After run() the garbling
+//      settles any view still unagreed, and aborts if a draw was never folded.
 //   5. The returned coin is held by every party, drawn in this call after everything its
 //      checks depend on is fixed, and fresh per call. It may be predictable: a party
 //      may know or steer it (the cut-and-choose protocol's is Fiat-Shamir at nP == 2).

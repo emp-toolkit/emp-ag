@@ -65,28 +65,35 @@ add_np_variant(agmpc_cheat_xy_symmetric_np2 agmpc_output_cheat.cpp 2 DEFS CHEAT_
 add_np_variant(agmpc_cheat_d_pairwise_np3 agmpc_output_cheat.cpp 3 DEFS CHEAT_NP=3 ARGS open_check=pairwise HOOKS flip_d PASS_RE "open check")
 add_np_variant(agmpc_cheat_xy_pairwise_np3 agmpc_output_cheat.cpp 3 DEFS CHEAT_NP=3 ARGS open_check=pairwise HOOKS flip_xy PASS_RE "open check")
 # aShare consistency (check2, nP>=3): every verifier checks each party's tag on its hash
-# value at the fold, and the parties agree on the hash values later -- in the symmetric
-# open check's zero test, or on their own after the pairwise check and before a reveal.
+# value at the fold, and the parties agree on the hash values later, before Beaver's
+# openings or a reveal: on the leaky-AND check's commitment flight, in a cut-and-choose
+# batch's open check, or on their own.
 # flip_bw: party 2 sends party 3 a different hash value; split_choice: party 2's bits
 # differ between peers, every MAC valid; both fail party 3's tag check. two_world +
 # split_choice: party 2 also sends each peer the value its bits toward that peer give, so
 # every tag passes and only the agreement on the views catches it.
 # agmpc_share_consistency.cpp has no AND, so its agreement is the settle before the
-# reveal; with the and argument it has one, and split_first_draw splits only the input
-# draw, so the triples stay consistent and the triple call's open check agrees on the
-# views. split_delta (check1): party 2's global key toward party 3 differs from the
-# one toward everyone else; check1, on the session's first draw, must abort. adapt_check1
-# with it: party 2 also answers check1 as if every party's tail bits were one value toward
-# all its peers, reading them off check1's opened y's; the tail's bits of their own per
-# peer must still make check1 abort.
+# reveal; with the and argument it has one, and split_draw=0 splits only the input
+# draw, so the triples stay consistent and the AND-gate call compares the views on its
+# leaky-AND check's commitment flight, before Beaver's x. split_delta (check1): party 2's
+# global key toward party 3 differs from the one toward everyone else; check1, on the
+# session's first draw, must abort. adapt_check1 with it: party 2 also answers check1 as if
+# every party's tail bits were one value toward all its peers, reading them off check1's
+# opened y's; the tail's bits of their own per peer must still make check1 abort.
 add_np_variant(agmpc_cheat_bw_np3 agmpc_output_cheat.cpp 3 DEFS CHEAT_NP=3 HOOKS flip_bw PASS_RE "cheat aShare")
 add_np_variant(agmpc_cheat_bw_pairwise_np3 agmpc_output_cheat.cpp 3 DEFS CHEAT_NP=3 ARGS open_check=pairwise HOOKS flip_bw PASS_RE "cheat aShare")
 add_np_variant(agmpc_share_split_choice_np3 agmpc_share_consistency.cpp 3 DEFS CONSISTENCY_NP=3 HOOKS split_choice PASS_RE "cheat aShare")
 add_np_variant(agmpc_share_flip_bw_np3 agmpc_share_consistency.cpp 3 DEFS CONSISTENCY_NP=3 HOOKS flip_bw PASS_RE "cheat aShare")
 add_np_variant(agmpc_share_two_world_np3 agmpc_share_consistency.cpp 3 DEFS CONSISTENCY_NP=3 HOOKS split_choice two_world PASS_RE "cheat aShare: parties saw different consistency values")
 add_np_variant(agmpc_share_two_world_np4 agmpc_share_consistency.cpp 4 DEFS CONSISTENCY_NP=4 HOOKS split_choice two_world PASS_RE "cheat aShare: parties saw different consistency values")
-add_np_variant(agmpc_share_two_world_and_np3 agmpc_share_consistency.cpp 3 DEFS CONSISTENCY_NP=3 ARGS and HOOKS split_choice split_first_draw two_world PASS_RE "open check: parties saw different values opened without an echo")
-add_np_variant(agmpc_share_two_world_and_np4 agmpc_share_consistency.cpp 4 DEFS CONSISTENCY_NP=4 ARGS and HOOKS split_choice split_first_draw two_world PASS_RE "open check: parties saw different values opened without an echo")
+add_np_variant(agmpc_share_two_world_and_np3 agmpc_share_consistency.cpp 3 DEFS CONSISTENCY_NP=3 ARGS and HOOKS split_choice split_draw=0 two_world PASS_RE "cheat aShare: parties saw different consistency values")
+add_np_variant(agmpc_share_two_world_and_np4 agmpc_share_consistency.cpp 4 DEFS CONSISTENCY_NP=4 ARGS and HOOKS split_choice split_draw=0 two_world PASS_RE "cheat aShare: parties saw different consistency values")
+# bank: a call served from the cut-and-choose bank compares the views before x and y.
+# split_draw=4 is the third input's draw, after the two inputs, the first AND gates' masks
+# and the bank's candidates. The symmetric checker (the default here) would otherwise
+# compare them only in its zero test, after x and y, with a different abort.
+add_np_variant(agmpc_share_two_world_bank_np3 agmpc_share_consistency.cpp 3 DEFS CONSISTENCY_NP=3 ARGS bank cnc=1024 HOOKS split_choice split_draw=4 two_world PASS_RE "cheat aShare: parties saw different consistency values")
+add_np_variant(agmpc_share_two_world_bank_np4 agmpc_share_consistency.cpp 4 DEFS CONSISTENCY_NP=4 ARGS bank cnc=1024 HOOKS split_choice split_draw=4 two_world PASS_RE "cheat aShare: parties saw different consistency values")
 add_np_variant(agmpc_share_split_delta_np3 agmpc_share_consistency.cpp 3 DEFS CONSISTENCY_NP=3 HOOKS split_delta PASS_RE "cheat check1")
 add_np_variant(agmpc_share_split_delta_np4 agmpc_share_consistency.cpp 4 DEFS CONSISTENCY_NP=4 HOOKS split_delta PASS_RE "cheat check1")
 add_np_variant(agmpc_share_adapt_check1_np3 agmpc_share_consistency.cpp 3 DEFS CONSISTENCY_NP=3 HOOKS split_delta adapt_check1 PASS_RE "cheat check1")

@@ -12,8 +12,9 @@
 //
 // In a hooks build, a process runs with the hooks named in the environment variable
 // EMP_AG_TEST_HOOKS, read once: a comma-separated list of hook names, flip_party=<p>
-// for the party some row hooks make cheat (default: the last), and tamper_draw=<k> for
-// the share draw whose COT corrections party 1 corrupts (default: none). An unknown name
+// for the party some row hooks make cheat (default: the last), tamper_draw=<k> for the
+// share draw whose COT corrections party 1 corrupts (default: none), and split_draw=<k>
+// for the only share draw split_choice splits (default: every draw). An unknown name
 // aborts.
 //
 // A hooks build also moves emp-ag's declarations into an inline namespace (the
@@ -45,7 +46,7 @@
   X(flip_bucket_seed) X(flip_bw) X(flip_d) X(flip_delivered_lambda) X(flip_direct)     \
   X(flip_g) X(flip_input_lambda) X(flip_laand) X(flip_laand_high) X(flip_lambda)       \
   X(flip_output_share) X(flip_p1_row) X(flip_tag) X(flip_xy) X(skip_cgamma_check)      \
-  X(split_choice) X(split_delta) X(split_first_draw) X(tamper_prefix) X(two_world)
+  X(split_choice) X(split_delta) X(tamper_prefix) X(two_world)
 
 EMP_AG_NAMESPACE_BEGIN
 
@@ -61,6 +62,7 @@ struct TestHooks {
 #undef EMP_AG_TEST_HOOK_FIELD_
   int flip_party = 0;   // the garbler the row hooks make cheat; 0 means the last party
   int tamper_draw = -1;  // the share draw (from 0) tamper_draw=<k> corrupts; -1 means none
+  int split_draw = -1;   // the only share draw (from 0) split_choice splits; -1 means every
 };
 
 // A comma-separated hook list, as EMP_AG_TEST_HOOKS holds it.
@@ -92,10 +94,10 @@ inline TestHooks parse_test_hooks(const char *spec) {
       h.flip_party = std::stoi(value);
       known = true;
     }
-    if (name == "tamper_draw") {
+    if (name == "tamper_draw" || name == "split_draw") {
       expecting(!value.empty() && value.find_first_not_of("0123456789") == std::string::npos,
-                "EMP_AG_TEST_HOOKS: tamper_draw takes a draw index");
-      h.tamper_draw = std::stoi(value);
+                [&] { return "EMP_AG_TEST_HOOKS: " + name + " takes a draw index"; });
+      (name == "tamper_draw" ? h.tamper_draw : h.split_draw) = std::stoi(value);
       known = true;
     }
     expecting(known, [&] { return "EMP_AG_TEST_HOOKS: unknown hook " + name; });

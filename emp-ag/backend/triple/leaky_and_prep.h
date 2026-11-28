@@ -26,7 +26,8 @@
 //      the nP >= 3 leaky-AND challenge, and is the call's coin;
 //   3. open every bucket difference in one all-to-all flight (the B-1 rows' openings,
 //      batched; at nP == 2 the F_eq commitment rides along), and merge;
-//   4. finish the leaky ANDs' check;
+//   4. finish the leaky ANDs' check; at nP >= 3 its commitment flight also carries this
+//      party's view of the share-consistency check, which every party compares;
 //   5. Beaver: open x, and check it and the bucket differences in one open check.
 //
 #include "emp-ag/backend/ashare/ashare_gen.h"
@@ -189,8 +190,13 @@ public:
 
     // 4. The leaky ANDs' check over every row. It completes before x is opened: this
     //    preparation also runs after inputs are bound (the direct path), where an x sent
-    //    on a run whose check then fails could pair with what the guesses revealed.
-    laand_.finish_check(cprg, feq2_);
+    //    on a run whose check then fails could pair with what the guesses revealed. At
+    //    nP > 2 its commitment flight also carries this party's view of the consistency
+    //    check of every share drawn so far, this call's folded at the coin, so every
+    //    party has compared the views before x leaves.
+    PendingCheck2 views;
+    if constexpr (nP > 2) views = abit_.take_pending_check2();
+    laand_.finish_check(cprg, feq2_, &views);
 
 #ifdef AG_PROFILE
     uint64_t _tp_o0 = agmpc_now_ns();
