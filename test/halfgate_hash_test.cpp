@@ -10,7 +10,9 @@
 // drives the helpers the garble and evaluate passes call, at nP = 2, 3, 4, 5, 6, 8, 9
 // and 10: one call per gate up to nP = 5 (6 lanes in an aligned run of 8 at nP = 4),
 // then whole 8-lane calls with a shorter last one (8 + 2 lanes at nP = 6, 8 + 6 at
-// nP = 8, 8 + 8 + 2 at nP = 10) or without (8 + 8 at nP = 9).
+// nP = 8, 8 + 8 + 2 at nP = 10) or without (8 + 8 at nP = 9). The garbler hashes each
+// lane's 0-label and 1-label with hash_pair; every gate is also hashed in the four-label
+// form, both labels written out and hashed two blocks per lane, which must agree.
 #include "emp-ag/backend/garble/halfgate.h"
 #include "emp-ag/backend/ashare/share.h"
 #include "emp-tool/emp-tool.h"
@@ -39,21 +41,38 @@ static void check_self_and_and_lockstep() {
     prg.random_block(&Delta, 1);
     Delta = Delta | makeBlock(0, 1);   // bit0(Delta) = 1, as the pool pins it
     for (int sender = 2; sender <= nP; ++sender) {
-      ag::HalfGateHash<nP> garbler, evaluator;
+      ag::HalfGateHash<nP> garbler, evaluator, four_labels;
       garbler.setS(ag::halfgate_stream_start(seed, sender));
+      garbler.set_delta(Delta);
       evaluator.setS(ag::halfgate_stream_start(seed, sender));
+      four_labels.setS(ag::halfgate_stream_start(seed, sender));
       for (int gate = 0; gate < 20; ++gate) {
         block a0;
         prg.random_block(&a0, 1);
         const block b0 = (gate & 1) ? (a0 ^ Delta) : a0;
-        block g[4 * D];
+        // g: {H(a0), H(a1), H(b0), H(b1)} per destination, from the pair helper.
+        block lab[2 * D], h0[2 * D], h1[2 * D], g[4 * D];
         for (int k = 0; k < D; ++k) {
-          g[4 * k] = a0;
-          g[4 * k + 1] = a0 ^ Delta;
-          g[4 * k + 2] = b0;
-          g[4 * k + 3] = b0 ^ Delta;
+          lab[2 * k] = a0;
+          lab[2 * k + 1] = b0;
         }
-        ag::halfgate_hash_garbler<nP, D>(garbler, g);
+        ag::halfgate_hash_garbler<nP, D>(garbler, h0, h1, lab);
+        for (int k = 0; k < D; ++k) {
+          g[4 * k] = h0[2 * k];
+          g[4 * k + 1] = h1[2 * k];
+          g[4 * k + 2] = h0[2 * k + 1];
+          g[4 * k + 3] = h1[2 * k + 1];
+        }
+        block f[4 * D];
+        for (int k = 0; k < D; ++k) {
+          f[4 * k] = a0;
+          f[4 * k + 1] = a0 ^ Delta;
+          f[4 * k + 2] = b0;
+          f[4 * k + 3] = b0 ^ Delta;
+        }
+        ag::halfgate_hash_lanes<nP, 2, D>(four_labels, f);
+        if (memcmp(f, g, sizeof(g)) != 0)
+          fail("the pair hashes differ from the four-label hashes", nP, sender, gate);
 
         for (int k = 0; k < D; ++k)
           for (int i = 0; i < 2; ++i)
@@ -112,11 +131,16 @@ static void check_streams_advance_and_differ() {
   for (int sender = 2; sender <= nP; ++sender) {
     ag::HalfGateHash<nP> h;
     h.setS(ag::halfgate_stream_start(seed, sender));
+    h.set_delta(Delta);
     block prev[4 * D];
     for (int gate = 0; gate < 12; ++gate) {
-      block g[4 * D];
-      for (int i = 0; i < 4 * D; ++i) g[i] = (i & 1) ? (x ^ Delta) : x;
-      ag::halfgate_hash_garbler<nP, D>(h, g);
+      block xs[2 * D], h0[2 * D], h1[2 * D], g[4 * D];   // g: {H(x), H(x ^ Delta)} per lane
+      for (int i = 0; i < 2 * D; ++i) xs[i] = x;
+      ag::halfgate_hash_garbler<nP, D>(h, h0, h1, xs);
+      for (int i = 0; i < 2 * D; ++i) {
+        g[2 * i] = h0[i];
+        g[2 * i + 1] = h1[i];
+      }
       if (gate == 0) memcpy(first[sender], g, sizeof(g));
       else
         for (int i = 0; i < 4 * D; ++i)

@@ -322,23 +322,23 @@ private:
           const uint64_t to_peer = party_ < peer ? 0 : 1, from_peer = peer < party_ ? 0 : 1;
           MITCCRH<> hs, hr;
           hs.setS(seed[peer] ^ makeBlock(0, ((uint64_t)c << 1) | to_peer));
+          hs.set_delta(Delta_);
           hr.setS(seed[peer] ^ makeBlock(0, ((uint64_t)c << 1) | from_peer));
           const block *K = key[peer].data(), *M = mac[peer].data();   // a: [0, pop)
           const int64_t lo = c * kStreamChunk, hi = std::min(lo + kStreamChunk, pop);
-          block pk[16], pm[8];
+          block kx[8], hk[8], hkd[8], pm[8];
           for (int64_t g = lo; g < hi; g += 8) {
             const int n = (int)std::min<int64_t>(8, hi - g);
             for (int j = 0; j < 8; ++j) {
-              pk[2 * j] = j < n ? K[g + j] : zero_block;
-              pk[2 * j + 1] = j < n ? (K[g + j] ^ Delta_) : zero_block;
+              kx[j] = j < n ? K[g + j] : zero_block;
               pm[j] = j < n ? M[g + j] : zero_block;
             }
-            hs.hash_cir<8, 2>(pk);   // as sender: H(K), H(K ^ Delta)
-            hr.hash_cir<8, 1>(pm);   // as receiver: H(M) under the peer's same gid
+            hs.hash_pair<8>(hk, hkd, kx);   // as sender: H(K), H(K ^ Delta)
+            hr.hash_cir<8, 1>(pm);          // as receiver: H(M) under the peer's same gid
             for (int j = 0; j < n; ++j) {
               const int64_t q = g + j;
-              const uint8_t v0 = (uint8_t)getLSB(pk[2 * j]);
-              u_out[peer][(size_t)q] = v0 ^ (uint8_t)getLSB(pk[2 * j + 1]) ^ bit[(size_t)(pop + q)];
+              const uint8_t v0 = (uint8_t)getLSB(hk[j]);
+              u_out[peer][(size_t)q] = v0 ^ (uint8_t)getLSB(hkd[j]) ^ bit[(size_t)(pop + q)];
               part[peer][(size_t)q] = v0 ^ (uint8_t)getLSB(pm[j]);
             }
           }

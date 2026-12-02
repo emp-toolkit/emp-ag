@@ -35,18 +35,18 @@ inline void self_halfgate_row(block H_a0, block H_a1, block H_b0, block H_b1,
 
 // The three rows a garbler sends toward the holder of key slot s: its MACs under that
 // key on its shares of lambda_beta, of lambda_alpha, and of lambda_gamma xor sigma, each
-// padded with that destination's hashes h = {H(a0), H(a1), H(b0), H(b1)} of the first
-// (a) and second (b) input's labels. Given the active labels, the hashes leave exactly
+// padded with that destination's hashes of the first (a) and second (b) input's labels,
+// h0 = {H(a0), H(b0)} and h1 = {H(a1), H(b1)}. Given the active labels, the hashes leave exactly
 //   La * row[0] ^ Lb * row[1] ^ row[2] ^ H(a_La) ^ H(b_Lb)
 //     = M_s[La lambda_beta ^ Lb lambda_alpha ^ sigma ^ lambda_gamma],
 // the MAC on this garbler's share of Lambda_gamma ^ La Lb: the destination's label
 // material, or (toward P1) the value P1 authenticates Lambda with.
 template <class B>
-inline void cross_rows(const block *h, const B &a, const B &b, const B &ab,
+inline void cross_rows(const block *h0, const block *h1, const B &a, const B &b, const B &ab,
                        const B &g, int s, block *row) {
-  row[0] = h[0] ^ h[1] ^ peer_mac(b, s);
-  row[1] = h[2] ^ h[3] ^ peer_mac(a, s);
-  row[2] = h[0] ^ h[2] ^ peer_mac(g, s) ^ peer_mac(ab, s);
+  row[0] = h0[0] ^ h1[0] ^ peer_mac(b, s);
+  row[1] = h0[1] ^ h1[1] ^ peer_mac(a, s);
+  row[2] = h0[0] ^ h0[1] ^ peer_mac(g, s) ^ peer_mac(ab, s);
 }
 
 // Garbler's t_gamma witness (MAC form) under the evaluator's key slot s. P1's eval-side
@@ -112,12 +112,20 @@ inline void halfgate_hash_lanes(HalfGateHash<nP> &h, block *buf) {
     h.template hash_cir<rest, H>(buf + full * per_call * H);
 }
 
-// Garbler: hash, in place, one AND gate's labels for every destination. buf holds
-// {a0, a1, b0, b1} per destination (4 D blocks, garbler d at 4 (d-2), P1 last): a0/a1
-// the first input's labels, b0/b1 the second's.
+// Garbler: hash one AND gate's labels for every destination, a lane per input, in the
+// calls halfgate_hash_lanes makes. x holds the 0-labels {a0, b0} per destination (2 D
+// blocks, garbler d at 2 (d-2), P1 last): a0 the first input's, b0 the second's. The
+// stream holds the garbler's Delta (set_delta), and each lane hashes its 0-label and its
+// 1-label, the 0-label ^ Delta: h0 gets H(a0), H(b0) and h1 gets H(a1), H(b1), at x's places.
 template <int nP, int D = nP - 1>
-inline void halfgate_hash_garbler(HalfGateHash<nP> &h, block *buf) {
-  halfgate_hash_lanes<nP, 2, D>(h, buf);
+inline void halfgate_hash_garbler(HalfGateHash<nP> &h, block *h0, block *h1, const block *x) {
+  constexpr int per_call = kHalfGateCallLanes<nP>;
+  constexpr int full = kHalfGateLanes<D> / per_call;
+  constexpr int rest = kHalfGateLanes<D> % per_call;
+  for (int c = 0; c < full; ++c)
+    h.template hash_pair<per_call>(h0 + c * per_call, h1 + c * per_call, x + c * per_call);
+  if constexpr (rest > 0)
+    h.template hash_pair<rest>(h0 + full * per_call, h1 + full * per_call, x + full * per_call);
 }
 
 // Evaluator: hash, in place, its active labels of one AND gate as one sender garbled
