@@ -55,6 +55,7 @@ struct GarblePass : SlotGateMixin<GarblePass<nP, Party, Cfg, A>> {
   GarblePass(AGMPCProtocol<nP, Cfg> *p, ComputeCtx<nP> &c, chunk_pipe<GarbleChunk> &pp, int cap_)
       : P(p), ctx(c), pipe(pp), cap(cap_), wid((uint32_t)c.num_in) {
     hash_.setS(halfgate_stream_start(c.halfgate_seed, Party));
+    hash_.set_delta(P->Delta);   // halfgate_hash_garbler hashes each label and label ^ Delta
   }
 #ifdef AG_PROFILE
   uint64_t g_bp_ns = 0;   // garble walk blocked on a full pipe (drain/ring behind)
@@ -105,20 +106,19 @@ struct GarblePass : SlotGateMixin<GarblePass<nP, Party, Cfg, A>> {
     int ai_ = ai++;
     if (cur == nullptr || loc == cap) next_chunk();
     int in0 = (int)i0, in1 = (int)i1, out = (int)id;
-    block ml_a0 = ctx.LABEL(in0), ml_a1 = ml_a0 ^ P->Delta;
-    block ml_b0 = ctx.LABEL(in1), ml_b1 = ml_b0 ^ P->Delta;
+    const block ml_a0 = ctx.LABEL(in0), ml_b0 = ctx.LABEL(in1);
     constexpr int D = kHalfGateDests<nP, A>;   // the garblers, then P1 under WRK
-    block buf[D * 4];
+    // Destination k's lanes: 2 k for the first input, 2 k + 1 for the second. Each lane
+    // takes its 0-label; h0 gets the hash of the 0-label and h1 that of the 1-label.
+    block x[2 * D], h0[2 * D], h1[2 * D];
     for (int k = 0; k < D; ++k) {
-      buf[4 * k]     = ml_a0;
-      buf[4 * k + 1] = ml_a1;
-      buf[4 * k + 2] = ml_b0;
-      buf[4 * k + 3] = ml_b1;
+      x[2 * k]     = ml_a0;
+      x[2 * k + 1] = ml_b0;
     }
     // Hash both halves of every destination, each half under the next gid of this
     // garbler's stream (garble/halfgate.h). The evaluator advances its stream
     // for this garbler gate by gate in the same order, so the re-derived hashes match.
-    halfgate_hash_garbler<nP, D>(hash_, buf);
+    halfgate_hash_garbler<nP, D>(hash_, h0, h1, x);
     const AShareBundle<nP> &wb_in0 = ctx.WIRE(in0);
     const AShareBundle<nP> &wb_in1 = ctx.WIRE(in1);
     const AShareBundle<nP> &wb_out = ctx.WIRE(out);
@@ -128,17 +128,17 @@ struct GarblePass : SlotGateMixin<GarblePass<nP, Party, Cfg, A>> {
     for (int d = 2; d <= nP; ++d) {
       int k = d - 2;
       if (d == Party) {
-        H_a0_self = buf[4 * k];     H_a1_self = buf[4 * k + 1];
-        H_b0_self = buf[4 * k + 2]; H_b1_self = buf[4 * k + 3];
+        H_a0_self = h0[2 * k];     H_a1_self = h1[2 * k];
+        H_b0_self = h0[2 * k + 1]; H_b1_self = h1[2 * k + 1];
       } else {
-        ag::cross_rows(buf + 4 * k, wb_in0, wb_in1, sb, wb_out, peer_slot(Party, d),
+        ag::cross_rows(h0 + 2 * k, h1 + 2 * k, wb_in0, wb_in1, sb, wb_out, peer_slot(Party, d),
                        &cur->S[d][3 * loc]);
       }
     }
     // WRK: the same three rows toward P1, under P1's key: P1 authenticates Lambda with them.
     if constexpr (A == Auth::WRK)
-      ag::cross_rows(buf + 4 * (nP - 1), wb_in0, wb_in1, sb, wb_out, peer_slot(Party, 1),
-                     &cur->T[3 * loc]);
+      ag::cross_rows(h0 + 2 * (nP - 1), h1 + 2 * (nP - 1), wb_in0, wb_in1, sb, wb_out,
+                     peer_slot(Party, 1), &cur->T[3 * loc]);
     // Self half-gate row via the shared halfgate kernel. The
     // peer-slot StorageTraits accessors fold the K-loop in; the cross-garbler
     // S terms (above) stay here.

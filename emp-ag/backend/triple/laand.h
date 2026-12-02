@@ -216,25 +216,21 @@ public:
           const int len = hi - lo;
           BlockVec rowbuf(std::min(hg_chunk, len));
           std::vector<unsigned char> packed(ag::laand_row_wire_bytes(std::min(hg_chunk, len), gw));
-          block pad[16];
+          block kx[8], hk[8], hkd[8];
           for (int layer = 0; layer < B; ++layer) {
             const TripleRow<nP> &r = rows[(size_t)layer];
             MITCCRH<> mitc;
             mitc.setS(seed[(size_t)peer * B + layer] ^ makeBlock(0, (uint64_t)lane));
+            mitc.set_delta(Delta_);
             for (int st = lo; st < hi; st += hg_chunk) {
               const int ed = std::min(st + hg_chunk, hi);
               for (int k0 = st; k0 < ed; k0 += 8) {
                 const int batch = std::min(8, ed - k0);
-                for (int j = 0; j < 8; ++j) {
-                  const block kk = (j < batch) ? r.key[0][peer][k0 + j] : zero_block;
-                  pad[2 * j] = kk;
-                  pad[2 * j + 1] = kk ^ Delta_;
-                }
-                mitc.hash_cir<8, 2>(pad);
+                for (int j = 0; j < 8; ++j) kx[j] = (j < batch) ? r.key[0][peer][k0 + j] : zero_block;
+                mitc.hash_pair<8>(hk, hkd, kx);   // H(K), H(K ^ Delta)
                 for (int j = 0; j < batch; ++j) {
                   const int k = k0 + j;
-                  rowbuf[k - st] =
-                      pad[2 * j] ^ pad[2 * j + 1] ^ phi(r, layer, k, (size_t)layer * L + k);
+                  rowbuf[k - st] = hk[j] ^ hkd[j] ^ phi(r, layer, k, (size_t)layer * L + k);
                 }
               }
               if constexpr (kTestHooks && nP > 2) {

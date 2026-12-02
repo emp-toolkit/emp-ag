@@ -441,19 +441,9 @@ class SoftSpokenMint {
 				static_assert(K % 8 == 0, "the derivation hashes the prefix 8 rows per call");
 				if (!me_smaller) {
 					std::vector<block> m0((size_t)K), m1((size_t)K);
-					const block D = abit1[peer]->Delta;
-					for (int64_t i = 0; i < K; i += 8) {
-						block pad[16];
-						for (int j = 0; j < 8; ++j) {
-							pad[2 * j] = primary[(size_t)peer][(size_t)(i + j)];
-							pad[2 * j + 1] = pad[2 * j] ^ D;
-						}
-						hash.hash<8, 2>(pad);
-						for (int j = 0; j < 8; ++j) {
-							m0[(size_t)(i + j)] = pad[2 * j];
-							m1[(size_t)(i + j)] = pad[2 * j + 1];
-						}
-					}
+					hash.set_delta(abit1[peer]->Delta);
+					for (int64_t i = 0; i < K; i += 8)   // m0 = H(K_i), m1 = H(K_i ^ Delta)
+						hash.hash_pair<8>(m0.data() + i, m1.data() + i, primary[(size_t)peer].data() + i);
 					abit2[peer] = make_reverse_(
 						BOB, ch_recv,
 						std::make_unique<BufferOT>(ch_recv, std::move(m0), std::move(m1)));
