@@ -173,9 +173,9 @@ struct GarblePass : SlotGateMixin<GarblePass<nP, Party, Cfg, A>> {
 //   T[3γ..)     = the same three rows toward P1, under P1's key (WRK)
 // Half-gate hash: MITCCRH (eprint 2019/1168), one stream per sender i
 // (garble/halfgate.h) -- each gate takes the next gids of that stream, two per
-// destination d (one per input), key start_point ⊕ (gid >> ReuseShift), tweak T(gid) in
-// the cipher input. d == sender is the self pair feeding G_{γ,*}; d ≠ sender feeds
-// S_{γ,*}^{sender,d}.
+// destination d (one per input), key start_point ⊕ (gid >> ReuseShift), and the gid's
+// slot in that key's bucket picks the linear map applied to the input. d == sender is
+// the self pair feeding G_{γ,*}; d ≠ sender feeds S_{γ,*}^{sender,d}.
 template <int nP, class Cfg>
 template <class Source>
 void AGMPCProtocol<nP, Cfg>::garble_and_ship(ComputeCtx &ctx, Source &source) {

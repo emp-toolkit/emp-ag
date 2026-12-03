@@ -79,10 +79,10 @@ inline block tgamma_witness_garbler(bool La, bool Lb, const B &in0, const B &in1
 // destination, after the garblers: its two lanes follow destination nP's, so a gate
 // hashes 2 nP lanes.
 //
-// ReuseShift stays 3 for every nP: each step above 3 would cost one more bit of the
-// multi-instance bound (mitccrh.h). A stream call runs under one key, so its lanes
-// fit one bucket of 2^ReuseShift gids, and a gate hashes its lanes in calls of at
-// most that many. A gate of D destinations takes ceil(2 D / 8) calls: one up to 4
+// ReuseShift stays 3 for every nP, the largest MITCCRH allows (one gid per slot map,
+// mitccrh.h): it costs 3 bits of the multi-instance bound and schedules one key per 8
+// gids. A stream call runs under one key, so its lanes fit one bucket of
+// 2^ReuseShift gids, and a gate hashes its lanes in calls of at most that many. A gate of D destinations takes ceil(2 D / 8) calls: one up to 4
 // destinations (5 parties under KRRW, 4 under WRK, whose P1 is one more), where one key
 // covers 4 gates at D = 1, 2 at D = 2 and one gate at D = 3 and 4.
 // The destinations an AND gate hashes for: the garblers 2..nP, then P1 under WRK.
