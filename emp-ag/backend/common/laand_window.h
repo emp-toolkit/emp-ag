@@ -26,10 +26,10 @@ inline int64_t laand_row_wire_bytes(int64_t rows, int bits) {
   return (rows * bits + 7) / 8;
 }
 inline constexpr int kLaandRowChunkRows = 1 << 16;
-// The one-lane 2PC path's chunk (LeakyAnd, laand.h). A multiple of 8 rows is a whole
-// number of wire bytes at any width, so its chunks cut the frames above only at byte
-// boundaries and the stream stays byte for byte the same. Two chunks of 42-bit rows
-// (86 KB) are what that path leaves unread per direction at most.
+// The one-lane 2PC path's piece (LeakyAnd, laand.h): it sends, reads and completes rows
+// this many candidates of a layer at a time. A multiple of 8 rows is a whole number of
+// wire bytes at any width, so its pieces cut the frames above only at byte boundaries
+// and the stream stays byte for byte the same.
 inline constexpr int kLaandFusedChunkRows = 1 << 13;
 static_assert(kLaandFusedChunkRows % 8 == 0, "a fused chunk must be whole wire bytes");
 

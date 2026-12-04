@@ -49,7 +49,9 @@
 #include "emp-tool/runtime/crypto/prg.h"
 #include "emp-tool/runtime/crypto/ro.h"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <thread>
 #include <vector>
 #include "emp-ag/backend/common/test_hooks.h"
 
@@ -607,16 +609,20 @@ private:
   }
 
   // Step 3 at nP == 2 on one lane (T == 1), rows narrower than 64 bits: the sender and
-  // receiver tasks as one pass on this thread. The general path's sender hashes
-  // (K, K ^ Delta) and its receiver (M, K) under the same key and gids, so one call per
-  // 8 candidates (half_gate8_) gives every hash they compute, H(K) once; phi is read and
-  // computed once. Per chunk of kLaandFusedChunkRows candidates of a layer: the chunk's
-  // rows are sent and each value's peer-free part kept; the peer's chunk is read one
-  // chunk later, chunk c + 1 being sent before chunk c is read. So a chunk's transfer
-  // overlaps the next chunk's work, and at most two chunks per direction are ever
-  // unread, which default socket buffers hold: both parties sending at once cannot
-  // deadlock. Chunks are whole wire bytes (laand_window.h), sent in the general path's
-  // order, with the carried bytes after the last: the wire is unchanged byte for byte.
+  // receiver tasks as one pass on this thread, plus a reader thread. The general path's
+  // sender hashes (K, K ^ Delta) and its receiver (M, K) under the same key and gids, so
+  // one call per 8 candidates (half_gate8_) gives every hash they compute, H(K) once; phi
+  // is read and computed once. The pass sends each candidate's row and keeps the rest of
+  // its value where the value ends up: its gw bits in the candidate's window, its
+  // selector LSB(M) in its s-bit. The reader takes the peer's rows as they arrive and
+  // completes each candidate once the pass has kept it: the window gains row & selector
+  // and the s-bit becomes the window's bit 1. So both directions stream at the link's
+  // rate, as on the general path. A reader waits only when its pass is behind the
+  // peer's, for rows the peer's pass kept first; the peer's reader is then not waiting,
+  // so the lagging pass can always send: no wait cycle forms. Rows go out in pieces of
+  // kLaandFusedChunkRows candidates of a layer, whole wire bytes (laand_window.h), in the
+  // general path's order, with the carried bytes after the last: the wire is unchanged
+  // byte for byte.
   template <class BRead>
   void rows_2pc_(const std::vector<TripleRow<nP>> &rows, int L, const Carry &carry,
                  const BRead &bread, const std::vector<block> &seed) {
@@ -625,91 +631,88 @@ private:
     const int gw = gw_, gb = gb_;
     NetIOMP<nP> *ch = mesh_.mesh(0);
     constexpr int C = ag::kLaandFusedChunkRows;
-    struct Chunk {
-      int layer, st, ed;
-    };
-    std::vector<Chunk> chunks;
-    for (int layer = 0; layer < B; ++layer)
-      for (int st = 0; st < L; st += C) chunks.push_back({layer, st, std::min(st + C, L)});
     const int cap = std::min(C, std::max(L, 1));
-    std::vector<unsigned char> out((size_t)ag::laand_row_wire_bytes(cap, gw)), in(out.size());
-    std::vector<uint64_t> part[2] = {std::vector<uint64_t>(cap), std::vector<uint64_t>(cap)};
-    std::vector<unsigned char> sel[2] = {std::vector<unsigned char>(cap),
-                                         std::vector<unsigned char>(cap)};
-    MITCCRH<> mitc;
-    int mitc_layer = -1;
-    // Chunk i's rows out; its parts and selectors kept in slot i % 2. The packer reads
-    // rows in order, so each 8-candidate call runs as its first row is packed.
-    auto send_chunk = [&](size_t i) {
-      const Chunk &c = chunks[i];
-      const TripleRow<nP> &r = rows[(size_t)c.layer];
-      if (c.layer != mitc_layer) {   // the layer's hash stream from gid 0, lane 0
-        mitc.setS(seed[(size_t)peer * B + c.layer] ^ makeBlock(0, 0));
-        mitc_layer = c.layer;
-      }
-      uint64_t *pt = part[i & 1].data();
-      unsigned char *sl = sel[i & 1].data();
-      const int n = c.ed - c.st;
-      block row[8];
-      ag::pack_laand_words_(out.data(), n, gw, [&](int64_t q) -> uint64_t {
-        if ((q & 7) == 0)
-          half_gate8_(mitc, r, c.layer, c.st + (int)q, std::min(8, n - (int)q), peer, bread,
-                      row, pt + q, sl + q);
-        uint64_t v;
-        std::memcpy(&v, &row[q & 7], sizeof(v));
-        return v;
-      });
-      ch->send_data(peer, out.data(), ag::laand_row_wire_bytes(n, gw));
-    };
-    // The peer's chunk i completes its values: s-bits and windows.
-    auto recv_chunk = [&](size_t i) {
-      const Chunk &c = chunks[i];
-      const int n = c.ed - c.st;
-      const int64_t bytes = ag::laand_row_wire_bytes(n, gw);
-      ch->recv_data(peer, in.data(), bytes);
-      const int used = (int)(((int64_t)n * gw) % 8);
-      expecting(used == 0 || (in[bytes - 1] >> used) == 0, "LaAND row has nonzero padding");
-      const uint64_t *pt = part[i & 1].data();
-      const unsigned char *sl = sel[i & 1].data();
-      const size_t flat0 = (size_t)c.layer * L + c.st;
-      unsigned char *win = window_.data() + flat0 * gb;
-      unsigned char *sv = s_[party_].data() + flat0;
-      const uint64_t wmask = (uint64_t(1) << gw) - 1;
-      // TEST-ONLY: the receiver-value hooks below, read once outside the loop.
-      [[maybe_unused]] bool flip_value = false, flip_high = false;
+    unsigned char *const window = window_.data();
+    unsigned char *const sbit = s_[party_].data();
+    // How many candidates, in flat order layer * L + k, the pass has kept.
+    std::atomic<int64_t> kept{0};
+
+    std::thread reader([&]() {
+      std::vector<unsigned char> in((size_t)ag::laand_row_wire_bytes(cap, gw));
+      // TEST-ONLY (hooks flip_laand, flip_laand_high), as the general path: corrupt the
+      // last layer's first receiver value, in bit 0 or in the window's top bit.
+      [[maybe_unused]] uint64_t flip = 0;
       if constexpr (kTestHooks) {
-        flip_value = hooks().flip_laand && party_ == 1 && c.layer == B - 1 && c.st == 0;
-        flip_high = hooks().flip_laand_high && party_ == 1 && c.layer == B - 1 && c.st == 0;
+        if (party_ == 1 && hooks().flip_laand) flip ^= 1;
+        if (party_ == 1 && hooks().flip_laand_high) flip ^= uint64_t(1) << (gw - 1);
       }
-      ag::unpack_laand_words_(in.data(), n, gw, [&](int64_t q, uint64_t w) {
-        uint64_t v = pt[q] ^ (w & (uint64_t(0) - sl[q]));
-        if constexpr (kTestHooks) {
-          // TEST-ONLY (hooks flip_laand, flip_laand_high), as the general path: corrupt
-          // the last layer's first receiver value, in bit 0 or in the window's top bit.
-          if (q == 0) {
-            if (flip_value) v ^= 1;
-            if (flip_high) v ^= uint64_t(1) << (gw - 1);
-          }
+      for (int layer = 0; layer < B; ++layer)
+        for (int st = 0; st < L; st += C) {
+          const int n = std::min(C, L - st);
+          const int64_t bytes = ag::laand_row_wire_bytes(n, gw);
+          ch->recv_data(peer, in.data(), bytes);
+          const int used = (int)(((int64_t)n * gw) % 8);
+          expecting(used == 0 || (in[bytes - 1] >> used) == 0, "LaAND row has nonzero padding");
+          const int64_t flat0 = (int64_t)layer * L + st;
+          for (int64_t k = kept.load(std::memory_order_acquire); k < flat0 + n;
+               k = kept.load(std::memory_order_acquire))
+            kept.wait(k, std::memory_order_acquire);
+          unsigned char *win = window + flat0 * gb;
+          unsigned char *s = sbit + flat0;
+          // Each window's gb bytes alone: the pass may be writing the windows after them.
+          ag::unpack_laand_words_(in.data(), n, gw, [&](int64_t q, uint64_t w) {
+            uint64_t v = 0;
+            std::memcpy(&v, win + q * gb, gb);
+            v ^= w & (uint64_t(0) - s[q]);
+            if constexpr (kTestHooks) {
+              if (layer == B - 1 && st == 0 && q == 0) v ^= flip;
+            }
+            s[q] = (unsigned char)((v >> 1) & 1);   // LSB1
+            std::memcpy(win + q * gb, &v, gb);
+          });
         }
-        sv[q] = (unsigned char)((v >> 1) & 1);   // LSB1
-        // The window, cut to its gw bits here rather than in step 5. Written as a word:
-        // its bytes past gb land on the next window, which overwrites them.
-        v &= wmask;
-        std::memcpy(win + q * gb, &v, sizeof(v));
-      });
-    };
-    if (!chunks.empty()) send_chunk(0);
-    for (size_t i = 0; i < chunks.size(); ++i) {
-      if (i + 1 < chunks.size()) send_chunk(i + 1);
-      else if (carry.rows_len > 0) ch->send_data(peer, carry.rows_out, carry.rows_len);
-      ch->flush(peer);
-      recv_chunk(i);
+      if (carry.rows_len > 0) ch->recv_data(peer, carry.rows_in, carry.rows_len);
+    });
+
+    const uint64_t wmask = (uint64_t(1) << gw) - 1;
+    std::vector<unsigned char> out((size_t)ag::laand_row_wire_bytes(cap, gw));
+    MITCCRH<> mitc;
+    for (int layer = 0; layer < B; ++layer) {
+      const TripleRow<nP> &r = rows[(size_t)layer];
+      mitc.setS(seed[(size_t)peer * B + layer] ^ makeBlock(0, 0));   // gid 0, lane 0
+      for (int st = 0; st < L; st += C) {
+        const int n = std::min(C, L - st);
+        const int64_t flat0 = (int64_t)layer * L + st;
+        block row[8];
+        uint64_t part[8];
+        unsigned char sel[8];
+        // The packer reads rows in order, so each 8-candidate call runs as its first row
+        // is packed.
+        ag::pack_laand_words_(out.data(), n, gw, [&](int64_t q) -> uint64_t {
+          if ((q & 7) == 0) {
+            const int m = std::min(8, n - (int)q);
+            half_gate8_(mitc, r, layer, st + (int)q, m, peer, bread, row, part, sel);
+            for (int j = 0; j < m; ++j) {
+              // The window's gw bits, written as a word: its bytes past gb land on the
+              // next window, which this pass writes next, past what the reader may touch.
+              const uint64_t own = part[j] & wmask;
+              std::memcpy(window + (flat0 + q + j) * gb, &own, sizeof(own));
+              sbit[flat0 + q + j] = sel[j];
+            }
+          }
+          uint64_t v;
+          std::memcpy(&v, &row[q & 7], sizeof(v));
+          return v;
+        });
+        kept.store(flat0 + n, std::memory_order_release);
+        kept.notify_one();
+        ch->send_data(peer, out.data(), ag::laand_row_wire_bytes(n, gw));
+        ch->flush(peer);
+      }
     }
-    if (chunks.empty()) {
-      if (carry.rows_len > 0) ch->send_data(peer, carry.rows_out, carry.rows_len);
-      ch->flush(peer);
-    }
-    if (carry.rows_len > 0) ch->recv_data(peer, carry.rows_in, carry.rows_len);
+    if (carry.rows_len > 0) ch->send_data(peer, carry.rows_out, carry.rows_len);
+    ch->flush(peer);
+    reader.join();
   }
 
   // Step 5 after rows_2pc_: the d-combine of each F_eq stripe inside the stripe's fold
