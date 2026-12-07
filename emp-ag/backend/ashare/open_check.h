@@ -15,21 +15,26 @@
 // seal() comes after every value of the runs it covers is opened (sent and received)
 // and before their first lane; add() does all of this for one vector.
 //
-// PairwiseOpenCheck: for each directed pair, the opener's tag is the XOR, over its
-//   MACs M under the verifier's key, of F(M ^ T(i)), where F is AES under a key
-//   derived from the session id and T(i) is the value's position. The verifier
-//   recomputes the XOR from its keys and the bits it received. This is the batched
-//   opening of TinyTable (ePrint 2016/695, Sec. 3.3) with a position tweak: without
-//   it, two copies of one value would cancel, and flipping both would leave the tag
-//   unchanged. A flipped bit needs F(M ^ Delta ^ T(i)), and that takes the verifier's
-//   Delta. F is used as a random function; no output of it on a secret input is ever
-//   sent, only compared. No coin: seal() does nothing, and lanes may run before the
-//   bits they check arrive (the sender's half needs none). Lanes AES sixteen values at
-//   a time; check_result() is one flight of one block per directed pair. A party's tag
-//   depends only on its own MACs, so it is final before its bits go out and can ride the
-//   flight of the last bits it covers (kTagRidesBits): check_result(peer_tags) then
-//   compares with no flight of its own. A tag may be sent truncated to tag_bytes (at
-//   least 10, i.e. 80 bits): a forged one then passes with probability 2^-(8 tag_bytes).
+// PairwiseOpenCheck: for each directed pair, the opener's tag is a hash of its MACs
+//   under the verifier's key, in order, bound to the session id, the purpose, the two
+//   parties, the call (how many check_result()s came before) and the lengths of the
+//   call's runs. The verifier hashes its keys, each XOR the bit it received times its
+//   Delta, in the same order, and compares. A flipped bit changes that vector by Delta,
+//   so a passing tag names a value of Delta, whatever MACs the opener holds. The opener
+//   does choose its MACs (a COT receiver may draw its own seeds), so the tag is not a
+//   sum of per-value terms: such an opener can make two terms of a sum equal, and
+//   flipping both of their bits then leaves the sum unchanged. A run's values are cut
+//   into ranges of kRange, one hash buffer each; a lane hashes the ranges it holds,
+//   whole and in order, which loops that feed lanes ensure by splitting their indices
+//   with parallel_for_aligned(..., kLaneAlign, ...), and the tag hashes the ranges'
+//   digests in order, so it does not depend on how the work is split among workers.
+//   Every value must be recorded exactly once. No coin: seal() does nothing, and lanes
+//   may run before the bits they check arrive (the sender's half needs none).
+//   check_result() is one flight of one tag per directed pair. A party's tag depends
+//   only on its own MACs, so it is final before its bits go out and can ride the flight
+//   of the last bits it covers (kTagRidesBits): check_result(peer_tags) then compares
+//   with no flight of its own. A tag may be sent truncated to tag_bytes (at least 10,
+//   i.e. 80 bits): a forged one then passes with probability 2^-(8 tag_bytes).
 //
 // SymmetricOpenCheck: each party turns every opened bit into its share of zero,
 //   r_i = mu_i(x) ^ v * Delta_i, where mu_i is its SPDZ collapse of the bit's BDOZ
@@ -58,13 +63,17 @@
 #include "emp-ag/backend/common/feq.h"         // fs_coin_pair_group, symmetric F_eq
 #include "emp-ag/backend/common/protocols.h"   // sampleRandom, check_shared_zero_p2p
 #include "emp-ag/backend/common/netmp.h"
-#include "emp-ag/backend/common/runtime.h"            // parallel_for
+#include "emp-ag/backend/common/fs_hash.h"            // FsHash
+#include "emp-ag/backend/common/runtime.h"            // parallel_for, parallel_for_aligned
 #include "emp-tool/emp-tool.h"
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 #include "emp-ag/backend/common/test_hooks.h"
@@ -86,81 +95,87 @@ public:
   static constexpr bool kAgreesViews = false;
   // A tag can ride the flight of the bits it covers (tag(), check_result(peer_tags)).
   static constexpr bool kTagRidesBits = true;
+  // Values per hashed range: one range fills the hash's buffer.
+  static constexpr int64_t kRange = FsHash::BUF_BYTES / (int64_t)sizeof(block);
+  // A lane must hold whole ranges: loops that feed lanes split their indices at multiples
+  // of this (parallel_for_aligned, common/runtime.h).
+  static constexpr int kLaneAlign = (int)kRange;
 
-  // `purpose` is the domain of the tag key, as it is of SymmetricOpenCheck's coin: two
-  // instances on one session id need different ones, since positions restart at 0 in
-  // each. fail_msg is the abort message of a tag mismatch. tag_bytes is the width a tag
-  // goes out at, in [10, 16].
+  // `purpose` binds the tags to their use: two instances on one session id need
+  // different ones. fail_msg is the abort message of a tag mismatch. tag_bytes is the
+  // width a tag goes out at, in [10, 16].
   PairwiseOpenCheck(NetIOMP<nP> *io, ThreadPool *pool, int party, block Delta,
                     block session_id, PRG * /*prg*/, NetIOMPGroup<nP> * /*grp*/,
                     const char *purpose = "emp-ag:open-check",
                     const char *fail_msg = "open check: MAC tag mismatch",
                     int tag_bytes = (int)sizeof(block))
-      : io_(io), pool_(pool), party_(party), Delta_(Delta), fail_msg_(fail_msg),
-        tag_bytes_(tag_bytes) {
+      : io_(io), pool_(pool), party_(party), Delta_(Delta), session_id_(session_id),
+        purpose_(purpose), fail_msg_(fail_msg), tag_bytes_(tag_bytes) {
     expecting(tag_bytes >= 10 && tag_bytes <= (int)sizeof(block),
               "open check: a tag is 10 to 16 bytes");
-    AES_set_encrypt_key(RO(purpose, session_id).squeeze_block(), &aes_);
-    for (int p = 0; p <= nP; ++p) sent_[p] = expected_[p] = zero_block;
   }
 
-  // A run of opened values: value k of the run is tagged at position start + k, and
-  // positions never repeat.
-  struct Run { uint64_t start = 0; };
+  // A run of n opened values, recorded at indices 0..n-1. Every party begins the same
+  // runs in the same order, and begins every run of a call before the call's first lane.
+  struct Run {
+    int64_t first = 0;   // index of the run's first range in the call
+    int64_t n = 0;
+  };
   Run begin(int64_t n) {
-    Run run{pos_};
-    if (n > 0) { pos_ += (uint64_t)n; pending_ = true; }
+    expecting(n >= 0, "open check: a run has a negative length");
+    const Run run{ranges_, n};
+    if (n > 0) {
+      ranges_ += (n + kRange - 1) / kRange;
+      runs_.push_back((uint64_t)n);
+      pending_ = true;
+      for (int p = 1; p <= nP; ++p) if (p != party_)
+        for (int s : {2 * p, 2 * p + 1}) {
+          digest_[s].resize((size_t)ranges_);
+          done_[s].resize((size_t)ranges_, 0);
+        }
+    }
     return run;
   }
   void seal() {}   // no coin
 
-  // One worker's partial tags, AES-ed sixteen values at a time.
+  // One worker's share of a run. For each direction and peer it hashes one range at a
+  // time: a range is recorded by one lane, whole and in order, and its digest goes to
+  // the checker when its last value is in.
   class Lane {
   public:
-    Lane(const PairwiseOpenCheck &c, const Run &run) : c_(&c), start_(run.start) {
-      for (int j = 0; j < kW; ++j) in_[j] = zero_block;
-      for (auto &a : acc_) a = zero_block;
-    }
+    Lane(PairwiseOpenCheck &c, const Run &run) : c_(&c), run_(run) {}
     // This party's MAC on its share of value k, under peer's key.
-    void sent(int peer, int64_t k, const block &mac) {
-      push_(mac ^ makeBlock(start_ + (uint64_t)k, 0), 2 * peer);
-    }
+    void sent(int peer, int64_t k, const block &mac) { put_(2 * peer, k, mac); }
     // This party's key on peer's share of value k, and the bit peer sent for it.
     void expected(int peer, int64_t k, const block &key, unsigned char bit) {
-      push_(key ^ (select_mask[bit & 1] & c_->Delta_) ^ makeBlock(start_ + (uint64_t)k, 0),
-            2 * peer + 1);
+      put_(2 * peer + 1, k, key ^ (select_mask[bit & 1] & c_->Delta_));
     }
 
   private:
     friend class PairwiseOpenCheck;
-    static constexpr int kW = 16;
-    const PairwiseOpenCheck *c_;
-    uint64_t start_;
-    block in_[kW];
-    int slot_[kW] = {};
-    int n_ = 0;
-    block acc_[2 * (nP + 1)];
-    void push_(const block &x, int slot) {
-      in_[n_] = x;
-      slot_[n_] = slot;
-      if (++n_ == kW) drain_();
-    }
-    void drain_() {
-      if (n_ == 0) return;
-      block out[kW];
-      ParaEnc<1, kW>(out, in_, &c_->aes_);   // all kW; only the first n_ count
-      for (int j = 0; j < n_; ++j) acc_[slot_[j]] = acc_[slot_[j]] ^ out[j];
-      n_ = 0;
+    struct Slot {
+      std::unique_ptr<FsHash> hash;
+      int64_t next = 0, end = 0;   // the open range's next index and end; equal if none
+    };
+    PairwiseOpenCheck *c_;
+    Run run_;
+    Slot slot_[2 * (nP + 1)];
+    void put_(int s, int64_t k, const block &v) {
+      Slot &o = slot_[s];
+      if (o.next == o.end) {
+        expecting(k >= 0 && k < run_.n && k % kRange == 0, kOrder);
+        if (!o.hash) o.hash = std::make_unique<FsHash>();
+        o.next = k;
+        o.end = std::min(k + kRange, run_.n);
+      }
+      expecting(k == o.next, kOrder);
+      o.hash->put(&v, (int64_t)sizeof(block));
+      if (++o.next == o.end) c_->close_(s, run_.first + k / kRange, *o.hash);
     }
   };
-  Lane lane(const Run &run) const { return Lane(*this, run); }
+  Lane lane(const Run &run) { return Lane(*this, run); }
   void merge(Lane &lane) {
-    lane.drain_();
-    std::lock_guard<std::mutex> lock(mu_);
-    for (int p = 1; p <= nP; ++p) {
-      sent_[p] = sent_[p] ^ lane.acc_[2 * p];
-      expected_[p] = expected_[p] ^ lane.acc_[2 * p + 1];
-    }
+    for (const auto &o : lane.slot_) expecting(o.next == o.end, kOrder);
   }
 
   // Record one opened vector of n bits, already sent and received. bits[p][k] is party
@@ -174,7 +189,7 @@ public:
     expecting(n <= (int64_t)INT_MAX, "open check: vector too long");
     const Run run = begin(n);
     seal();
-    parallel_for(pool_, (int)n, [&](int lo, int hi) {
+    parallel_for_aligned(pool_, (int)n, kLaneAlign, [&](int lo, int hi) {
       Lane l = lane(run);
       for (int peer = 1; peer <= nP; ++peer) if (peer != party_)
         for (int k = lo; k < hi; ++k) {
@@ -188,12 +203,12 @@ public:
   // This party's tag toward peer over every value recorded since the last check_result():
   // final once every one of them has its sent() merged, so it can go out with the last
   // of their bits.
-  block tag(int peer) const { return sent_[peer]; }
+  block tag(int peer) const { return tag_(2 * peer, party_, peer); }
   // The bytes of a tag that go on the wire: the first tag_bytes() of tag().
   int tag_bytes() const { return tag_bytes_; }
 
   // Exchange one tag per directed pair and compare each peer's with the one this
-  // party expects from it.
+  // party computes from its keys.
   void check_result() {
     if (!pending_) return;
     block got[nP + 1];
@@ -201,7 +216,8 @@ public:
     for (int peer = 1; peer <= nP; ++peer) if (peer != party_) {
       got[peer] = zero_block;
       res.push_back(pool_->enqueue([this, peer]() {
-        io_->send_data(peer, &sent_[peer], (size_t)tag_bytes_);
+        const block mine = tag(peer);
+        io_->send_data(peer, &mine, (size_t)tag_bytes_);
         io_->flush(peer);
       }));
       res.push_back(pool_->enqueue([this, &got, peer]() {
@@ -219,11 +235,46 @@ public:
   }
 
 private:
+  using Digest = std::array<unsigned char, FsHash::DIGEST_SIZE>;
+  static constexpr const char *kOrder =
+      "open check: a lane must record whole ranges of a run, in order";
+  static constexpr const char *kOnce = "open check: a value was not recorded exactly once";
+
+  // A lane finished range g of slot s: its digest is in.
+  void close_(int s, int64_t g, FsHash &hash) {
+    Digest d;
+    hash.digest(d.data());
+    std::lock_guard<std::mutex> lock(mu_);
+    expecting(g < (int64_t)done_[s].size() && !done_[s][(size_t)g], kOnce);
+    digest_[s][(size_t)g] = d;
+    done_[s][(size_t)g] = 1;
+  }
+
+  // The tag of slot s: a hash of its ranges' digests in order, bound to the session, the
+  // purpose, the two parties, the call and the lengths of its runs.
+  block tag_(int s, int opener, int verifier) const {
+    for (char d : done_[s]) expecting(d, kOnce);
+    RO ro("emp-ag:open-check:tag", session_id_);
+    ro.absorb(std::string_view(purpose_))
+        .absorb((uint64_t)opener)
+        .absorb((uint64_t)verifier)
+        .absorb(calls_)
+        .absorb(runs_.data(), (int64_t)(runs_.size() * sizeof(uint64_t)))
+        .absorb(digest_[s].data(), (int64_t)(digest_[s].size() * sizeof(Digest)));
+    return ro.squeeze_block();
+  }
+
   void compare_(const block got[nP + 1]) {
     bool good = true;
-    for (int peer = 1; peer <= nP; ++peer) if (peer != party_)
-      good = good && memcmp(&got[peer], &expected_[peer], (size_t)tag_bytes_) == 0;
-    for (int p = 0; p <= nP; ++p) sent_[p] = expected_[p] = zero_block;
+    for (int peer = 1; peer <= nP; ++peer) if (peer != party_) {
+      const block want = tag_(2 * peer + 1, peer, party_);
+      good = good && memcmp(&got[peer], &want, (size_t)tag_bytes_) == 0;
+    }
+    for (auto &d : digest_) d.clear();
+    for (auto &d : done_) d.clear();
+    runs_.clear();
+    ranges_ = 0;
+    ++calls_;
     pending_ = false;
     expecting(good, fail_msg_);
   }
@@ -232,12 +283,17 @@ private:
   ThreadPool *pool_;
   int party_;
   block Delta_;
-  const char *fail_msg_;
+  block session_id_;
+  const char *purpose_, *fail_msg_;
   int tag_bytes_;
-  AES_KEY aes_;
-  uint64_t pos_ = 0;       // position of the next value; never reused
-  bool pending_ = false;   // something recorded since the last check_result()
-  block sent_[nP + 1], expected_[nP + 1];
+  uint64_t calls_ = 0;           // check_result()s before this call
+  int64_t ranges_ = 0;           // ranges of the call's runs so far
+  std::vector<uint64_t> runs_;   // the call's run lengths, in order
+  bool pending_ = false;         // something recorded since the last check_result()
+  // Per slot (2 peer: this party's MACs toward peer; 2 peer + 1: its keys on peer's
+  // shares): each range's digest, and whether it is in.
+  std::vector<Digest> digest_[2 * (nP + 1)];
+  std::vector<char> done_[2 * (nP + 1)];
   std::mutex mu_;
 };
 
@@ -250,6 +306,8 @@ public:
   static constexpr bool kAgreesViews = true;
   // Its residuals need the opened values, so nothing of it rides the bits.
   static constexpr bool kTagRidesBits = false;
+  // Lanes may hold any indices.
+  static constexpr int kLaneAlign = 1;
 
   // `purpose` separates this check's coin and commitments from every other use;
   // fail_msg, commit_fail_msg and agree_fail_msg are the abort messages of its zero

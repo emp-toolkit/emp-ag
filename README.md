@@ -458,9 +458,8 @@ second input mask as its `b`: the leaky AND leaks only `a`, and bucketing
 keeps that `b`, so the bucket's triple is `(a, λ_β, a·λ_β)` and Beaver
 opens only `x = λ_α ⊕ a`. The values opened on the way, the bucket
 differences and `x`, are checked against their MACs before the product is used:
-by default with a pairwise AES tag at `nP = 2` (the batched opening of
-[TinyTable](https://eprint.iacr.org/2016/695)) and a symmetric
-random-linear-combination check at `nP >= 3`. The circuit output receives a
+by default with a pairwise tag at `nP = 2`, a hash of the opener's MACs in
+order, and a symmetric random-linear-combination check at `nP >= 3`. The circuit output receives a
 separate fresh authenticated mask.
 This costs `3B` COTs per AND per direction per peer, excluding input masks
 and session overhead. The first input's mask never enters a leaky AND:

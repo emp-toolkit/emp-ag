@@ -294,29 +294,30 @@ private:
   void check_differences_(const typename OpenCheck::Run &run,
                           const std::vector<TripleRow<nP>> &rows, const Buckets &bk,
                           bool sent, bool expected) {
+    // One loop over the run's indices j = (m - 1) L + i, so that a lane holds whole
+    // ranges of the run (OpenCheck::kLaneAlign).
     const int L = (int)bk.ell;
-    for (int m = 1; m < bk.B; ++m) {
-      const size_t off = (size_t)(m - 1) * L;
-      ag::parallel_for(mesh_.pool, L, [&, m, off](int i0, int i1) {
-        auto lane = open_check_.lane(run);
-        for (int i = i0; i < i1; ++i) {
-          const size_t j = off + (size_t)i;
-          if constexpr (OpenCheck::kPerPeerOperands) {
-            for (int peer = 1; peer <= nP; ++peer) if (peer != party_) {
-              if (sent) lane.sent(peer, (int64_t)j, merge_diff_mac(rows, bk, m, i, peer));
-              if (expected)
-                lane.expected(peer, (int64_t)j, merge_diff_key(rows, bk, m, i, peer), d_[peer][j]);
-            }
-          } else {
-            block s = zero_block;
-            for (int peer = 1; peer <= nP; ++peer) if (peer != party_)
-              s = s ^ merge_diff_mac(rows, bk, m, i, peer) ^ merge_diff_key(rows, bk, m, i, peer);
-            lane.put((int64_t)j, open_check_.residual(d_[party_][j] ^ d_[0][j], s));
+    const int D = (int)bk.differences();
+    ag::parallel_for_aligned(mesh_.pool, D, OpenCheck::kLaneAlign, [&](int j0, int j1) {
+      auto lane = open_check_.lane(run);
+      for (int j = j0; j < j1; ++j) {
+        const int m = 1 + j / L, i = j % L;
+        if constexpr (OpenCheck::kPerPeerOperands) {
+          for (int peer = 1; peer <= nP; ++peer) if (peer != party_) {
+            if (sent) lane.sent(peer, (int64_t)j, merge_diff_mac(rows, bk, m, i, peer));
+            if (expected)
+              lane.expected(peer, (int64_t)j, merge_diff_key(rows, bk, m, i, peer),
+                            d_[peer][(size_t)j]);
           }
+        } else {
+          block s = zero_block;
+          for (int peer = 1; peer <= nP; ++peer) if (peer != party_)
+            s = s ^ merge_diff_mac(rows, bk, m, i, peer) ^ merge_diff_key(rows, bk, m, i, peer);
+          lane.put((int64_t)j, open_check_.residual(d_[party_][(size_t)j] ^ d_[0][(size_t)j], s));
         }
-        open_check_.merge(lane);
-      });
-    }
+      }
+      open_check_.merge(lane);
+    });
   }
 };
 

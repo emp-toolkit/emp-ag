@@ -175,5 +175,22 @@ inline void parallel_for(ThreadPool *pool, int n, F body) {
   joinNclean(r);
 }
 
+// parallel_for with every split at a multiple of `align` (the last chunk ends at n), for
+// loops whose chunks must hold whole blocks of `align` indices, such as the lanes of the
+// pairwise open check (ashare/open_check.h).
+template <class F>
+inline void parallel_for_aligned(ThreadPool *pool, int n, int align, F body) {
+  expecting(align >= 1, "parallel_for_aligned: align must be positive");
+  const int W = std::max(1, (int)pool->size());
+  const int64_t per = ((int64_t)n + W - 1) / W;
+  const int width = (int)std::max<int64_t>(align, (per + align - 1) / align * align);
+  vector<future<void>> r;
+  for (int a = 0; a < n; a += width)
+    r.push_back(pool->enqueue([a, b = (int)std::min<int64_t>((int64_t)a + width, n), &body]() {
+      body(a, b);
+    }));
+  joinNclean(r);
+}
+
 EMP_AG_NAMESPACE_END
 #endif // EMP_AG_BACKEND_COMMON_RUNTIME_H__

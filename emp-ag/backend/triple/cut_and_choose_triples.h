@@ -534,7 +534,7 @@ private:
       if (pending.any) check_.agree(pending.view);
       if constexpr (nP > 2) check_.agree(zr_view);
     }
-    parallel_for(pool_, (int)n_open, [&](int lo, int hi) {
+    parallel_for_aligned(pool_, (int)n_open, OpenCheck::kLaneAlign, [&](int lo, int hi) {
       auto lane = check_.lane(run_open);
       for (int v = lo; v < hi; ++v) {
         const auto [e0, e1] = entries(v);
@@ -559,7 +559,7 @@ private:
       }
       check_.merge(lane);
     });
-    parallel_for(pool_, (int)n_res, [&](int lo, int hi) {
+    parallel_for_aligned(pool_, (int)n_res, OpenCheck::kLaneAlign, [&](int lo, int hi) {
       auto lane = check_.lane(run_res);
       for (int pr = lo; pr < hi; ++pr) {
         const int64_t h = pr / (T - 1), q = partner(h, (int)(pr % (T - 1)) + 1);

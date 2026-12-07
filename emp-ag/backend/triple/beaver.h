@@ -74,7 +74,7 @@ public:
 
   // The runs of one call's openings, in order: `earlier` values the caller opened before
   // x, then x, then y (unless kBIsBeta). Begin them before open(): the symmetric check
-  // draws its coin only at seal(), in finish(), and the pairwise one folds x's tags in
+  // draws its coin only at seal(), in finish(), and the pairwise one hashes x's MACs in
   // open().
   struct Runs {
     typename OpenCheck::Run earlier, x, y;
@@ -118,7 +118,7 @@ public:
     }
     // x's and y's tags: x's MAC under a peer's key is the XOR of the two MACs.
     if constexpr (OpenCheck::kTagRidesBits) {
-      ag::parallel_for(mesh_.pool, L, [&](int lo, int hi) {
+      ag::parallel_for_aligned(mesh_.pool, L, OpenCheck::kLaneAlign, [&](int lo, int hi) {
         auto lane_x = check.lane(runs.x);
         [[maybe_unused]] auto lane_y = check.lane(runs.y);
         for (int i = lo; i < hi; ++i)
@@ -188,7 +188,7 @@ public:
     // Branchless Beaver fold, width-split (out[i] is disjoint per i), fused with
     // the combine of x and y and with their open check: every MAC and key of the
     // triple's a and b is loaded once for both. x[p]/y[p] stay as each party sent them.
-    ag::parallel_for(mesh_.pool, L, [&](int lo, int hi) {
+    ag::parallel_for_aligned(mesh_.pool, L, OpenCheck::kLaneAlign, [&](int lo, int hi) {
       auto lane_x = check.lane(runs.x);
       [[maybe_unused]] auto lane_y = check.lane(runs.y);
       for (int i = lo; i < hi; ++i) {
