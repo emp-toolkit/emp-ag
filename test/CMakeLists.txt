@@ -278,8 +278,10 @@ add_np_variant(agmpc_computation_bad_owner_np2 agmpc_computation.cpp 2 DEFS COMP
                PASS_RE "an input owner is above the party count")
 add_np_variant(agmpc_computation_full_reuse_np2 agmpc_computation.cpp 2 DEFS COMP_NP=2 ARGS full_reuse
                PASS_RE "WireReuse::Full is not supported")
+# Parties at different ssp have different session ids and fail at setup, in the first
+# check bound to the session id: the base OT's proof, or a later COT check.
 add_np_variant(agmpc_computation_ssp_skew_np2 agmpc_computation.cpp 2 DEFS COMP_NP=2 ARGS ssp_skew=20
-               PASS_RE "check failed")
+               PASS_RE "proof verification failed|check failed")
 add_np_variant(agmpc_computation_composed_full_np2 agmpc_computation.cpp 2
                DEFS COMP_NP=2 ARGS composed_full_unit
                PASS_RE "WireReuse::Full composition unit not supported")
